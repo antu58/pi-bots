@@ -1,11 +1,45 @@
 # `@antu58/pi-bots`
 
+[![npm version](https://img.shields.io/npm/v/@antu58/pi-bots)](https://www.npmjs.com/package/@antu58/pi-bots)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](./LICENSE)
+[![Pi Package](https://img.shields.io/badge/Pi-package-orange)](https://pi.dev/packages)
+
 为 [Pi Coding Agent](https://pi.dev) 打造的 **Orca 风格多 Bot 协作与隔离 Worker 扩展**。让 Pi 不只是单个临时终端会话，而是可以拥有多个职责清晰、记忆独立、改代码自动拉起隔离 Git Worktree Worker、还能互相异步传话与共享状态看板的长期 Bot 团队。
 
 > **使用提示**
 > - **运行环境**：需要 [Pi](https://pi.dev) `>= 1.8.0`、Node.js `>= 22.19` 与 `git`。
 > - **零污染目录设计**：所有 Bot 统一存放在 `~/.pi/bots/`，任务隔离工作区统一放在 `~/.pi/worktrees/<项目名>/<任务名>/`，运行状态放在 `~/.pi/agent/pi-bots-state/`，**不会往你的业务项目里乱塞文件**。
 > - **随时一键归零**：体验或调试完后，用 `/pi-bots delete <名称>` 即可把对应 Bot 的目录、记忆状态、看板事项、传话记录和临时 Worktree/分支一次性清理干净。
+
+---
+
+## 安装方式
+
+任选一种方式安装即可（安装后在已打开的 `pi` 中执行 `/reload` 立即生效）：
+
+```bash
+# 方式 1：通过 npm 安装（推荐，支持 pi.dev/packages 官方包广场）
+pi install npm:@antu58/pi-bots
+
+# 方式 2：直接从 GitHub 安装
+pi install git:github.com/antu58/pi-bots
+
+# 方式 3：临时试用一次（不写入配置）
+pi -e npm:@antu58/pi-bots
+```
+
+**更新与卸载**：
+
+```bash
+# 更新到最新版本
+pi update --extensions
+
+# 查看已安装扩展
+pi list
+
+# 卸载插件
+pi remove npm:@antu58/pi-bots
+```
 
 ---
 
@@ -26,23 +60,6 @@
 5. **公开状态看板（Items）与全链路清理**
    - 支持 `planned` / `in-progress` / `waiting` / **`needs-you`（待你确认）** / `done` / `cancelled` 状态与版本防冲突；写状态只更新看板、不打扰唤醒其他 Bot。
    - `/pi-bots items` 支持交互查看与回复 `needs-you` 决策，`/pi-bots delete` 支持带二次确认的整套清理。
-
----
-
-## 安装方式
-
-任选一种方式安装即可（安装后在已打开的 `pi` 中执行 `/reload` 立即生效）：
-
-```bash
-# 方式 1：通过 npm 安装（推荐，pi.dev/packages 收录包）
-pi install npm:@antu58/pi-bots
-
-# 方式 2：直接从 GitHub 安装
-pi install git:github.com/antu58/pi-bots
-
-# 方式 3：临时试用一次（不写入配置）
-pi -e git:github.com/antu58/pi-bots
-```
 
 ---
 
