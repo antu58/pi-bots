@@ -3,6 +3,7 @@ import path from "node:path";
 import type { AutocompleteItem } from "@earendil-works/pi-tui";
 import { getBotRoster } from "./bot-messenger.js";
 import { type BotRecord, VALID_THINKING_LEVELS, listBots } from "./bot-store.js";
+import { HELP_TOPICS } from "./help.js";
 import { getUiLocale, tr } from "./i18n.js";
 import { parseMemoryFacts } from "./memory-guard.js";
 import { listWorkers } from "./worker-manager.js";
@@ -300,6 +301,26 @@ export function getPiBotsArgumentCompletions(
           },
         ];
       }
+    }
+    return null;
+  }
+
+  // `help [topic]`
+  if (sub === "help") {
+    if (tokens.length === 1 || (tokens.length === 2 && !hasTrailingSpace)) {
+      const q = arg1.toLowerCase();
+      if (q && HELP_TOPICS.some((t) => t.topic === q)) {
+        return null;
+      }
+      const matched = HELP_TOPICS.filter(
+        (t) => matchesQuery(t.topic, arg1) || matchesQuery(t.enSummary, arg1) || matchesQuery(t.zhSummary, arg1)
+      );
+      if (matched.length === 0) return null;
+      return sortByPrefixFirst(matched, (t) => t.topic, arg1).map((t) => ({
+        value: `help ${t.topic}`,
+        label: t.topic,
+        description: tr(t.enSummary, t.zhSummary, locale),
+      }));
     }
     return null;
   }

@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import {
@@ -14,6 +15,7 @@ import {
 } from "./bot-messenger.js";
 import { deleteBotCompletely } from "./bot-lifecycle.js";
 import { getPiBotsArgumentCompletions } from "./completions.js";
+import { HELP_TOPICS, formatHelpOverview, formatHelpTopic } from "./help.js";
 import { getUiLocale, normalizeLocale, setUiLocale, tr } from "./i18n.js";
 import {
   type BotRecord,
@@ -416,7 +418,51 @@ export default function piBotsExtension(pi: ExtensionAPI): void {
         return;
       }
       if (ctx.hasUI) {
-        ctx.ui.notify(`未找到 --bot 指定的 Bot: ${flagBot}`, "warning");
+        ctx.ui.notify(
+          tr(`Bot specified by --bot not found: ${flagBot}`, `未找到 --bot 指定的 Bot: ${flagBot}`),
+          "warning"
+        );
+      }
+    }
+
+    if (pi.getFlag("bots") === true && ctx.hasUI) {
+      const bots = listBots();
+      if (bots.length === 0) {
+        ctx.ui.notify(
+          tr(
+            `No bots found under ${getBotsRoot()}. Run /pi-bots create to add one.`,
+            `目录 ${getBotsRoot()} 下暂无 Bot，可运行 /pi-bots create 新建。`
+          ),
+          "info"
+        );
+      } else {
+        const labels = bots.map((b) => {
+          const modelHint = b.config.model ? ` · ${b.config.model}` : "";
+          const thinkHint = b.config.thinking ? ` (${b.config.thinking})` : "";
+          return `${b.config.name} (${b.folder})${modelHint}${thinkHint}`;
+        });
+        const picked = await ctx.ui.select(
+          tr(
+            "Select a bot to start with (Esc for plain Pi)",
+            "选择要启动进入的 Bot（按 Esc 进入普通 Pi）"
+          ),
+          labels
+        );
+        if (picked) {
+          const idx = labels.indexOf(picked);
+          const chosen = idx >= 0 ? bots[idx] : null;
+          if (chosen) {
+            await activateBot(chosen, ctx, true);
+            ctx.ui.notify(
+              tr(
+                `Active bot: ${chosen.config.name} (${chosen.homeDir})`,
+                `已启用 Bot：${chosen.config.name}（${chosen.homeDir}）`
+              ),
+              "info"
+            );
+            return;
+          }
+        }
       }
     }
 
@@ -451,6 +497,11 @@ export default function piBotsExtension(pi: ExtensionAPI): void {
     type: "string",
   });
 
+  pi.registerFlag("bots", {
+    description: "Open interactive bot picker menu at startup",
+    type: "boolean",
+  });
+
   pi.on("session_start", async (_event, ctx) => {
     await restoreBotFromSession(ctx);
   });
@@ -460,12 +511,22 @@ export default function piBotsExtension(pi: ExtensionAPI): void {
     shutdownActiveMails();
   });
 
+  const BUNDLED_SKILLS_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "skills");
+
   pi.on("resources_discover", async (event) => {
+    const skillPaths: string[] = [];
+    if (fs.existsSync(BUNDLED_SKILLS_DIR)) {
+      skillPaths.push(BUNDLED_SKILLS_DIR);
+    }
     const bot = activeBot ?? detectBotFromCwd(event.cwd);
-    if (!bot) return;
-    const skillsDir = path.join(bot.homeDir, "skills");
-    if (fs.existsSync(skillsDir)) {
-      return { skillPaths: [skillsDir] };
+    if (bot) {
+      const botSkillsDir = path.join(bot.homeDir, "skills");
+      if (fs.existsSync(botSkillsDir)) {
+        skillPaths.push(botSkillsDir);
+      }
+    }
+    if (skillPaths.length > 0) {
+      return { skillPaths };
     }
   });
 
@@ -2272,6 +2333,7 @@ export default function piBotsExtension(pi: ExtensionAPI): void {
                   ? "切换语言 / Language（当前：简体中文）"
                   : "Language / 切换语言 (current: English)",
             },
+            { id: "help" as const, label: tr("Help & command reference (/pi-bots help)", "帮助与全命令手册（/pi-bots help）") },
             ...(activeBot ? [{ id: "off" as const, label: tr("Exit bot mode", "退出当前 Bot 模式") }] : []),
           ]);
           if (!choice) return;
@@ -2287,6 +2349,24 @@ export default function piBotsExtension(pi: ExtensionAPI): void {
           else if (choice === "list") showList();
           else if (choice === "delete") await handleDeleteInteractive();
           else if (choice === "lang") await handleLangInteractive();
+          else if (choice === "help") {
+            const topicChoice = await pickAction(
+              tr("pi-bots Help — pick a topic (Esc to close)", "pi-bots 帮助 — 选择查看主题（按 Esc 退出）"),
+              [
+                { id: "__overview__", label: tr("Overview (all commands & flags)", "总览（全部命令与启动参数）") },
+                ...HELP_TOPICS.map((t) => ({
+                  id: t.topic,
+                  label: `${t.topic} — ${tr(t.enSummary, t.zhSummary)}`,
+                })),
+              ]
+            );
+            if (!topicChoice) return;
+            const body =
+              topicChoice === "__overview__"
+                ? formatHelpOverview()
+                : formatHelpTopic(topicChoice) ?? formatHelpOverview();
+            ctx.ui.notify(body, "info");
+          }
           else if (choice === "off") {
             await activateBot(null, ctx, true);
             ctx.ui.notify(tr("Exited bot mode.", "已退出 Bot 模式"), "info");
@@ -2368,42 +2448,30 @@ export default function piBotsExtension(pi: ExtensionAPI): void {
             await activateBot(null, ctx, true);
             if (ctx.hasUI) ctx.ui.notify(tr("Exited bot mode.", "已退出当前 Bot 模式"), "info");
             return;
-          case "help":
-          default:
-            if (ctx.hasUI) {
+          case "help": {
+            if (!ctx.hasUI) return;
+            const topic = tokens[1]?.trim();
+            if (!topic) {
+              ctx.ui.notify(formatHelpOverview(), "info");
+              return;
+            }
+            const detail = formatHelpTopic(topic);
+            if (!detail) {
               ctx.ui.notify(
                 tr(
-                  [
-                    "Usage: /pi-bots [subcommand]",
-                    "  /pi-bots                       Open interactive menu",
-                    "  /pi-bots create <name> [desc]  Create a bot under ~/.pi/bots",
-                    "  /pi-bots use <name>            Activate a bot in this session",
-                    "  /pi-bots config [key] [val]    Configure bot/worker model & thinking",
-                    "  /pi-bots lang [en|zh]          Switch UI language (default: en)",
-                    "  /pi-bots delete <name> [--force] Permanently delete bot & state",
-                    "  /pi-bots items [--all]         View / reply / close Items board",
-                    "  /pi-bots mail                  View bot-to-bot questions & handoffs",
-                    "  /pi-bots workers               View / stop / clean worktree workers",
-                    "  /pi-bots worker-log|stop|clean <id>",
-                    "  /pi-bots list / status / memory / forget <words|--all> / off",
-                  ].join("\n"),
-                  [
-                    "用法：/pi-bots [子命令]",
-                    "  /pi-bots                       打开交互菜单",
-                    "  /pi-bots create <名> [简介]     在 ~/.pi/bots 下新建 Bot",
-                    "  /pi-bots use <名>              在当前会话启用 Bot",
-                    "  /pi-bots config [key] [val]    配置 Bot/Worker 专属模型与思考强度",
-                    "  /pi-bots lang [en|zh]          切换菜单语言（默认：英文 en）",
-                    "  /pi-bots delete <名> [--force] 彻底删除 Bot 及关联数据",
-                    "  /pi-bots items [--all]         查看 / 确认 / 关闭状态看板",
-                    "  /pi-bots mail                  查看 Bot 间提问与交接记录",
-                    "  /pi-bots workers               查看 / 停止 / 清理 Workers",
-                    "  /pi-bots worker-log|stop|clean <id>",
-                    "  /pi-bots list / status / memory / forget <关键词|--all> / off",
-                  ].join("\n")
+                  `Unknown help topic "${topic}". Available topics: ${HELP_TOPICS.map((t) => t.topic).join(", ")}`,
+                  `未找到帮助主题「${topic}」。可用主题：${HELP_TOPICS.map((t) => t.topic).join(", ")}`
                 ),
-                "info"
+                "warning"
               );
+              return;
+            }
+            ctx.ui.notify(detail, "info");
+            return;
+          }
+          default:
+            if (ctx.hasUI) {
+              ctx.ui.notify(formatHelpOverview(), "info");
             }
         }
       } catch (err) {

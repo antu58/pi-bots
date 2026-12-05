@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.4.0] - 2026-12-05
+
+- **Interactive Startup Picker (`pi --bots`)**: Launch Pi with `pi --bots` to immediately open a bot selection menu (`↑`/`↓` + `Enter` to pick, `Esc` for plain Pi) without memorizing bot names.
+- **Detailed Bilingual `/pi-bots help [topic]`**: Run `/pi-bots help` for a categorized overview, or `/pi-bots help <subcommand|flags|shortcuts|env>` (with autocomplete & main-menu entry) for full arguments, examples, and notes.
+- **Bundled Self-Help Guide Skill (`skills/pi-bots-guide/SKILL.md`)**: Automatically discovered by Pi so asking any bot (or plain Pi) how to use `@antu58/pi-bots` returns exact commands, flags, shortcuts, and troubleshooting without guessing—while keeping idle context overhead near zero.
+
 ## [0.3.0] - 2026-12-05
 
 - **Full Multi-Level Command Autocomplete**: Context-aware completions across all `/pi-bots` subcommands, live bots, available models, thinking levels, flags, and `MEMORY.md` facts, with immediate `Enter` execution on leaf commands.

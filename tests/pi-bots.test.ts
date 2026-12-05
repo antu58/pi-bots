@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, it } from "bun:test";
 import { deleteBotCompletely } from "../bot-lifecycle.ts";
 import { getBotRoster, sendBotMail } from "../bot-messenger.ts";
 import { getPiBotsArgumentCompletions } from "../completions.ts";
+import { HELP_TOPICS, formatHelpOverview, formatHelpTopic } from "../help.ts";
 import { getUiLocale, setUiLocale } from "../i18n.ts";
 import {
   createBot,
@@ -320,5 +321,27 @@ describe("@antu58/pi-bots unit tests", () => {
     // items --all
     const itemsFlag = getPiBotsArgumentCompletions("items ", deps);
     assert.equal(itemsFlag?.[0].value, "items --all");
+
+    // help overview & topic completions + bilingual details
+    assert.equal(getPiBotsArgumentCompletions("help", deps), null);
+    const helpTopics = getPiBotsArgumentCompletions("help ", deps);
+    assert.ok(helpTopics && helpTopics.length >= HELP_TOPICS.length);
+    assert.ok(helpTopics.some((it) => it.label === "config" && it.value === "help config"));
+    assert.ok(helpTopics.some((it) => it.label === "flags" && it.value === "help flags"));
+    assert.equal(getPiBotsArgumentCompletions("help config", deps), null);
+
+    assert.match(formatHelpOverview("en"), /pi --bots/);
+    assert.match(formatHelpOverview("zh"), /启动直接弹出 Bot 选择菜单/);
+    assert.match(formatHelpTopic("forget", "en") ?? "", /--all/);
+    assert.match(formatHelpTopic("flags", "zh") ?? "", /pi --bots/);
+    assert.equal(formatHelpTopic("nonexistent", "en"), null);
+
+    // Bundled self-help skill exists with valid frontmatter
+    const guideSkill = path.resolve(import.meta.dir, "../skills/pi-bots-guide/SKILL.md");
+    assert.ok(fs.existsSync(guideSkill));
+    const guideText = fs.readFileSync(guideSkill, "utf8");
+    assert.match(guideText, /name: pi-bots-guide/);
+    assert.match(guideText, /pi --bots/);
+    assert.match(guideText, /\/pi-bots forget/);
   });
 });

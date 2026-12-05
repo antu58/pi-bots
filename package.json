@@ -1,6 +1,6 @@
 {
   "name": "@antu58/pi-bots",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "Multi-bot collaboration & isolated Git worktree worker extension for Pi coding agent: persistent bots (~/.pi/bots), protected memory, items status board, per-bot/worker model & thinking defaults, and bilingual interactive menus.",
   "type": "module",
   "keywords": [
@@ -23,6 +23,7 @@
   },
   "files": [
     "*.ts",
+    "skills/**",
     "README.md",
     "CHANGELOG.md",
     "LICENSE"
@@ -37,6 +38,9 @@
   "pi": {
     "extensions": [
       "./index.ts"
+    ],
+    "skills": [
+      "./skills"
     ]
   },
   "scripts": {
