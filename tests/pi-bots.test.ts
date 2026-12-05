@@ -10,8 +10,10 @@ import {
   createBot,
   detectBotFromCwd,
   listBots,
+  readBotFromDir,
   resolveBot,
   syncManagedBotFiles,
+  updateBotModelConfig,
 } from "../bot-store.ts";
 import {
   addItem,
@@ -172,5 +174,49 @@ describe("@antu58/pi-bots unit tests", () => {
     assert.equal(listItems({ includeClosed: true }).length, 0);
     assert.deepEqual(fs.readdirSync(botsRoot), []);
     assert.deepEqual(fs.readdirSync(stateDir), []);
+  });
+
+  it("persists independent Bot and Worker model/thinking defaults and supports reset to global", () => {
+    const moto = createBot({ name: "摩托橙", purpose: "探索开发摩托车软件", folder: "moto" });
+    assert.equal(moto.config.model, null);
+    assert.equal(moto.config.thinking, null);
+    assert.equal(moto.config.workerModel, null);
+    assert.equal(moto.config.workerThinking, null);
+
+    const updated = updateBotModelConfig("摩托橙", {
+      model: "openai-codex/gpt-6.2-sol",
+      thinking: "medium",
+      workerModel: "openai-codex/gpt-6.2-sol",
+      workerThinking: "high",
+    });
+    assert.equal(updated.config.model, "openai-codex/gpt-6.2-sol");
+    assert.equal(updated.config.thinking, "medium");
+    assert.equal(updated.config.workerModel, "openai-codex/gpt-6.2-sol");
+    assert.equal(updated.config.workerThinking, "high");
+
+    // Survives disk reload and appears in roster + prompt
+    const reloaded = readBotFromDir(moto.homeDir);
+    assert.equal(reloaded?.config.workerThinking, "high");
+    const rosterEntry = getBotRoster().find((r) => r.folder === "moto");
+    assert.equal(rosterEntry?.model, "openai-codex/gpt-6.2-sol");
+    assert.equal(rosterEntry?.workerThinking, "high");
+
+    const prompt = buildBotSystemPromptSection(reloaded!, readBotPromptSnapshot(reloaded!));
+    assert.match(prompt, /thinking=`high`/);
+
+    // Invalid thinking level throws clear error
+    assert.throws(() => updateBotModelConfig("摩托橙", { thinking: "ultra" }), /无效的思考强度/);
+
+    // Reset back to inherit global default
+    const reset = updateBotModelConfig("摩托橙", {
+      model: "default",
+      thinking: "default",
+      workerModel: null,
+      workerThinking: "default",
+    });
+    assert.equal(reset.config.model, null);
+    assert.equal(reset.config.thinking, null);
+    assert.equal(reset.config.workerModel, null);
+    assert.equal(reset.config.workerThinking, null);
   });
 });

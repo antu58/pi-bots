@@ -128,6 +128,7 @@ export function buildBotSystemPromptSection(
     "",
     `- For code changes, debugging, or repo tasks in a target project, delegate execution to a Pi Worker via \`bot_worker_start\` instead of editing project files directly from the bot's home session.`,
     `- By default \`bot_worker_start\` creates an isolated Git worktree under \`~/.pi/worktrees/<repo>/<task>/\` on a dedicated \`pi-worker/<task>\` branch and runs an independent background Pi session.`,
+    `- Configured default worker runtime for this bot: model=\`${bot.config.workerModel || "(Pi global default)"}\`, thinking=\`${bot.config.workerThinking || "(Pi global default)"}\` (pass \`model\`/\`thinking\` on \`bot_worker_start\` only when overriding for a specific task).`,
     `- After starting worker(s), end your turn and wait—pi-bots automatically wakes you up with a \`worker-done\` report when a worker settles. Never poll in a loop.`,
     `- For follow-up fixes, additions, or review feedback on the same task, continue the existing worker session with \`bot_worker_send\` rather than creating a duplicate worktree.`,
     `- Inspect worker status/logs with \`bot_worker_list\` and \`bot_worker_read\`, stop with \`bot_worker_stop\`, and remove finished temporary worktrees with \`bot_worker_cleanup\` after integration.`,

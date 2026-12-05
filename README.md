@@ -60,6 +60,9 @@ pi remove npm:@antu58/pi-bots
 5. **公开状态看板（Items）与全链路清理**
    - 支持 `planned` / `in-progress` / `waiting` / **`needs-you`（待你确认）** / `done` / `cancelled` 状态与版本防冲突；写状态只更新看板、不打扰唤醒其他 Bot。
    - `/pi-bots items` 支持交互查看与回复 `needs-you` 决策，`/pi-bots delete` 支持带二次确认的整套清理。
+6. **Bot 与 Worker 独立模型和思考强度配置**
+   - 每个 Bot 可以在 `bot.json` 或 `/pi-bots config` 中分别指定 **Bot 自身默认（`model` / `thinking`）** 与 **派出 Worker 默认（`workerModel` / `workerThinking`）**，留空则沿用 Pi 全局默认。
+   - 切换 Bot 或被其他 Bot 唤醒时自动按该 Bot 的模型与思考强度运行；派 Worker 时自动沿用该 Bot 的 Worker 默认配置，单次调用传参可随时临时覆盖。
 
 ---
 
@@ -241,6 +244,7 @@ pi
 |---|---|
 | 打开 `/pi-bots` 交互总菜单 | `/pi-bots` |
 | 新建 / 切换 / 删除 Bot | `/pi-bots create` · `/pi-bots use <名>` · `/pi-bots delete <名>` |
+| 配置 Bot / Worker 模型与思考强度 | `/pi-bots config`（或 `/pi-bots config model\|thinking\|worker-model\|worker-thinking <值\|default>`） |
 | 查看状态看板 / 传话 / Workers | `/pi-bots items [--all]` · `/pi-bots mail` · `/pi-bots workers` |
 | 查看记忆 / 忘却一条记忆 | `/pi-bots memory` · `/pi-bots forget <关键词>` |
 | 启动时直接指定 Bot | `pi --bot <名称或目录>` |

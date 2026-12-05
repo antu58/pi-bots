@@ -3,13 +3,56 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
+export const VALID_THINKING_LEVELS = [
+  "off",
+  "minimal",
+  "low",
+  "medium",
+  "high",
+  "xhigh",
+  "max",
+] as const;
+
+export type BotThinkingLevel = (typeof VALID_THINKING_LEVELS)[number];
+
 export interface BotConfig {
   id: string;
   name: string;
   purpose: string;
   agent: string;
+  /** Optional default model ("provider/modelId") for this bot's own sessions and incoming mail runs. */
+  model?: string | null;
+  /** Optional default thinking level for this bot's own sessions and incoming mail runs. */
+  thinking?: BotThinkingLevel | null;
+  /** Optional default model ("provider/modelId") for Pi workers dispatched by this bot. */
+  workerModel?: string | null;
+  /** Optional default thinking level for Pi workers dispatched by this bot. */
+  workerThinking?: BotThinkingLevel | null;
   createdAt: string;
   updatedAt: string;
+}
+
+export function normalizeModelSpec(value: string | null | undefined): string | null {
+  if (typeof value !== "string") return null;
+  const trimmed = value.trim();
+  if (!trimmed || /^(default|inherit|none|auto|reset|-)$/i.test(trimmed)) {
+    return null;
+  }
+  return trimmed;
+}
+
+export function normalizeThinkingLevel(value: string | null | undefined): BotThinkingLevel | null {
+  if (typeof value !== "string") return null;
+  const trimmed = value.trim().toLowerCase();
+  if (!trimmed || /^(default|inherit|none|auto|reset|-)$/i.test(trimmed)) {
+    return null;
+  }
+  if ((VALID_THINKING_LEVELS as readonly string[]).includes(trimmed)) {
+    return trimmed as BotThinkingLevel;
+  }
+  throw new Error(
+    `无效的思考强度 "${value}"，可选值：${VALID_THINKING_LEVELS.join(" | ")}（或 default 恢复全局默认）`
+  );
 }
 
 export interface BotRecord {
@@ -83,7 +126,19 @@ export function buildStarterSoul(name: string, purpose?: string): string {
 }
 
 function serializeBotConfig(config: BotConfig): string {
-  return `${JSON.stringify(config, null, 2)}\n`;
+  const payload: Record<string, unknown> = {
+    id: config.id,
+    name: config.name,
+    purpose: config.purpose,
+    agent: config.agent,
+  };
+  if (config.model) payload.model = config.model;
+  if (config.thinking) payload.thinking = config.thinking;
+  if (config.workerModel) payload.workerModel = config.workerModel;
+  if (config.workerThinking) payload.workerThinking = config.workerThinking;
+  payload.createdAt = config.createdAt;
+  payload.updatedAt = config.updatedAt;
+  return `${JSON.stringify(payload, null, 2)}\n`;
 }
 
 export function makeUniqueFolderName(preferredName: string, botsRoot: string = getBotsRoot()): string {
@@ -125,6 +180,10 @@ export function createBot(options: {
   name: string;
   purpose?: string;
   folder?: string;
+  model?: string | null;
+  thinking?: string | null;
+  workerModel?: string | null;
+  workerThinking?: string | null;
   botsRoot?: string;
 }): BotRecord {
   const name = options.name.trim();
@@ -151,6 +210,10 @@ export function createBot(options: {
     name,
     purpose: options.purpose?.trim() || "",
     agent: "pi",
+    model: normalizeModelSpec(options.model),
+    thinking: normalizeThinkingLevel(options.thinking),
+    workerModel: normalizeModelSpec(options.workerModel),
+    workerThinking: normalizeThinkingLevel(options.workerThinking),
     createdAt: now,
     updatedAt: now,
   };
@@ -179,11 +242,22 @@ export function readBotFromDir(homeDir: string): BotRecord | null {
       return null;
     }
     const now = new Date().toISOString();
+    const safeThinking = (val: unknown): BotThinkingLevel | null => {
+      if (typeof val !== "string") return null;
+      const lower = val.trim().toLowerCase();
+      return (VALID_THINKING_LEVELS as readonly string[]).includes(lower)
+        ? (lower as BotThinkingLevel)
+        : null;
+    };
     const config: BotConfig = {
       id: typeof raw.id === "string" && raw.id.trim() ? raw.id.trim() : path.basename(homeDir),
       name: raw.name.trim(),
       purpose: typeof raw.purpose === "string" ? raw.purpose : "",
       agent: typeof raw.agent === "string" && raw.agent.trim() ? raw.agent.trim() : "pi",
+      model: normalizeModelSpec(typeof raw.model === "string" ? raw.model : null),
+      thinking: safeThinking(raw.thinking),
+      workerModel: normalizeModelSpec(typeof raw.workerModel === "string" ? raw.workerModel : null),
+      workerThinking: safeThinking(raw.workerThinking),
       createdAt: typeof raw.createdAt === "string" ? raw.createdAt : now,
       updatedAt: typeof raw.updatedAt === "string" ? raw.updatedAt : now,
     };
@@ -260,6 +334,37 @@ export function syncManagedBotFiles(bot: BotRecord): string[] {
     repaired.push("bot.json");
   }
   return repaired;
+}
+
+export function updateBotModelConfig(
+  botOrQuery: BotRecord | string,
+  patch: {
+    model?: string | null;
+    thinking?: string | null;
+    workerModel?: string | null;
+    workerThinking?: string | null;
+  },
+  botsRoot: string = getBotsRoot()
+): BotRecord {
+  const existing = typeof botOrQuery === "string" ? resolveBot(botOrQuery, botsRoot) : readBotFromDir(botOrQuery.homeDir) ?? botOrQuery;
+  if (!existing) {
+    throw new Error(`未找到 Bot："${String(botOrQuery)}"`);
+  }
+
+  const nextConfig: BotConfig = {
+    ...existing.config,
+    ...(patch.model !== undefined ? { model: normalizeModelSpec(patch.model) } : {}),
+    ...(patch.thinking !== undefined ? { thinking: normalizeThinkingLevel(patch.thinking) } : {}),
+    ...(patch.workerModel !== undefined ? { workerModel: normalizeModelSpec(patch.workerModel) } : {}),
+    ...(patch.workerThinking !== undefined ? { workerThinking: normalizeThinkingLevel(patch.workerThinking) } : {}),
+    updatedAt: new Date().toISOString(),
+  };
+
+  writeFileIfChanged(path.join(existing.homeDir, "bot.json"), serializeBotConfig(nextConfig));
+  return {
+    ...existing,
+    config: nextConfig,
+  };
 }
 
 export function removeBotHomeAndMemoryState(

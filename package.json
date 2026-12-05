@@ -1,6 +1,6 @@
 {
   "name": "@antu58/pi-bots",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Orca-style multi-bot system for Pi coding agent: persistent bots (~/.pi/bots), protected memory, isolated Git worktree workers, items status board, and async bot-to-bot collaboration.",
   "type": "module",
   "keywords": [

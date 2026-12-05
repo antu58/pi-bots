@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.2.0] - 2026-12-05
+
+- **Per-Bot & Per-Worker Model / Thinking Defaults**: Each bot's `bot.json` now supports independent optional `model`, `thinking`, `workerModel`, and `workerThinking` settings (unset fields inherit Pi's global defaults).
+- **Automatic Runtime Switching**: Activating a bot (`/pi-bots use`, `--bot`, or session restore) automatically applies that bot's default model and thinking level; incoming async `bot_send` mail runs inherit the target bot's `model`/`thinking`, and `bot_worker_start` inherits the active bot's `workerModel`/`workerThinking` (explicit per-call overrides still take top precedence).
+- **Interactive `/pi-bots config` Command**: Configure bot & worker model/thinking interactively or via CLI (`/pi-bots config model|thinking|worker-model|worker-thinking|show|reset`) without hand-editing `bot.json`.
+
 ## [0.1.0] - 2026-12-05
 
 - Initial public release of `@antu58/pi-bots` for Pi coding agent (`>= 1.8.0`).

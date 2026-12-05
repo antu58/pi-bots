@@ -25,6 +25,10 @@ export interface BotRosterEntry {
   folder: string;
   homeDir: string;
   summary: string;
+  model: string | null;
+  thinking: string | null;
+  workerModel: string | null;
+  workerThinking: string | null;
   openItems: number;
   runningWorkers: number;
 }
@@ -106,6 +110,10 @@ export function getBotRoster(): BotRosterEntry[] {
     folder: bot.folder,
     homeDir: bot.homeDir,
     summary: extractSoulSummary(bot),
+    model: bot.config.model ?? null,
+    thinking: bot.config.thinking ?? null,
+    workerModel: bot.config.workerModel ?? null,
+    workerThinking: bot.config.workerThinking ?? null,
     openItems: listItems({ ownerBotId: bot.config.id }).length,
     runningWorkers: countRunningWorkers(bot.config.id),
   }));
@@ -285,11 +293,13 @@ export function sendBotMail(options: SendBotMailOptions): {
     "--session-id",
     sessionId,
   ];
-  if (options.model?.trim()) {
-    args.push("--model", options.model.trim());
+  const effectiveModel = options.model?.trim() || target.config.model || undefined;
+  const effectiveThinking = options.thinking?.trim() || target.config.thinking || undefined;
+  if (effectiveModel) {
+    args.push("--model", effectiveModel);
   }
-  if (options.thinking?.trim()) {
-    args.push("--thinking", options.thinking.trim());
+  if (effectiveThinking) {
+    args.push("--thinking", effectiveThinking);
   }
   args.push("--", buildMailEnvelope(record));
 
