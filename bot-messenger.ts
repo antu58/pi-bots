@@ -100,7 +100,7 @@ function extractSoulSummary(bot: BotRecord): string {
 }
 
 /**
- * Orca-style on-demand bot roster: returns active bots with SOUL.md summaries and live work counts.
+ * On-demand bot roster: returns active bots with SOUL.md summaries and live work counts.
  */
 export function getBotRoster(): BotRosterEntry[] {
   const bots = listBots();

@@ -191,7 +191,7 @@ function findInsertLineIndex(lines: string[]): number {
 
 /**
  * Initializes or reconciles MEMORY.md against the protected outside-home baseline snapshot.
- * Any fact line removed without calling forgetMemoryFact() is automatically put back (Orca rule).
+ * Any fact line removed without calling forgetMemoryFact() is automatically put back.
  */
 export function reconcileMemoryProtection(
   botHomeDir: string,
@@ -331,7 +331,7 @@ export function rememberMemoryFact(
 
 /**
  * The ONLY sanctioned way to delete or replace an existing fact line from MEMORY.md.
- * Mirrors `orca bot memory forget --fact "<its words>"`.
+ * Removes matching fact lines and updates the protected baseline snapshot.
  */
 export function forgetMemoryFact(
   botHomeDir: string,
@@ -388,6 +388,51 @@ export function forgetMemoryFact(
     {
       ...state,
       baselineFacts: factsToBaseline(updatedFacts),
+      history: [...state.history, { at: new Date().toISOString(), action: "forget", lines: removed }],
+    },
+    stateDir
+  );
+
+  return { ok: true, removed };
+}
+
+/**
+ * Clears all fact lines from MEMORY.md while preserving its header/intro and updating
+ * the protected baseline snapshot so cleared entries are not put back.
+ */
+export function clearAllMemoryFacts(
+  botHomeDir: string,
+  botId: string,
+  options?: { stateDir?: string }
+): { ok: boolean; removed: string[] } {
+  const stateDir = options?.stateDir ?? getBotStateDir();
+  reconcileMemoryProtection(botHomeDir, botId, stateDir);
+
+  const content = readMemoryText(botHomeDir);
+  const facts = parseMemoryFacts(content);
+  if (facts.length === 0) {
+    return { ok: true, removed: [] };
+  }
+
+  const removeIndexes = new Set(facts.map((f) => f.lineIndex));
+  const eol = content.includes("\r\n") ? "\r\n" : "\n";
+  const lines = content.replace(/\r?\n$/, "").split(/\r?\n/);
+  const remainingLines = lines.filter((_, idx) => !removeIndexes.has(idx));
+  const nextContent = `${remainingLines.join(eol)}${eol}`;
+  writeMemoryText(botHomeDir, nextContent);
+
+  const removed = facts.map((f) => f.raw);
+  const state = readState(botId, stateDir) ?? {
+    schemaVersion: 1 as const,
+    botId,
+    updatedAt: new Date().toISOString(),
+    baselineFacts: [],
+    history: [],
+  };
+  writeState(
+    {
+      ...state,
+      baselineFacts: [],
       history: [...state.history, { at: new Date().toISOString(), action: "forget", lines: removed }],
     },
     stateDir

@@ -4,7 +4,7 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](./LICENSE)
 [![Pi Package](https://img.shields.io/badge/Pi-package-orange)](https://pi.dev/packages)
 
-为 [Pi Coding Agent](https://pi.dev) 打造的 **Orca 风格多 Bot 协作与隔离 Worker 扩展**。让 Pi 不只是单个临时终端会话，而是可以拥有多个职责清晰、记忆独立、改代码自动拉起隔离 Git Worktree Worker、还能互相异步传话与共享状态看板的长期 Bot 团队。
+为 [Pi Coding Agent](https://pi.dev) 打造的**多 Bot 协作与隔离 Worker 扩展**。让 Pi 不只是单个临时终端会话，而是可以拥有多个职责清晰、记忆独立、改代码自动拉起隔离 Git Worktree Worker、还能互相异步传话与共享状态看板的长期 Bot 团队。
 
 > **使用提示**
 > - **运行环境**：需要 [Pi](https://pi.dev) `>= 1.8.0`、Node.js `>= 22.19` 与 `git`。
@@ -46,7 +46,7 @@ pi remove npm:@antu58/pi-bots
 ## 核心能力
 
 1. **独立 Bot 工位（`~/.pi/bots/`）**
-   - 复刻 Orca 的 Bot 目录结构：自动维护 `bot.json`、`AGENTS.md`、`CLAUDE.md`，独立保留 `SOUL.md`（岗位职责与禁令）、`MEMORY.md`（长期记忆）、`memory/journal/`（主题笔记）与 `skills/`（Bot 专属 Skill）。
+   - 每个 Bot 拥有独立的标准目录结构：自动维护 `bot.json`、`AGENTS.md`、`CLAUDE.md`，独立保留 `SOUL.md`（岗位职责与禁令）、`MEMORY.md`（长期记忆）、`memory/journal/`（主题笔记）与 `skills/`（Bot 专属 Skill）。
    - 支持 `/pi-bots use` 随时切换、恢复会话自动保持当前 Bot，也可直接用 `pi --bot <名称>` 启动。
 2. **长期记忆与防误删保护**
    - 每条记忆自动带 `YYYY-MM-DD` 日期、最新在前，自动拦截疑似 API Key / Token / 私钥等敏感凭据。
@@ -63,6 +63,9 @@ pi remove npm:@antu58/pi-bots
 6. **Bot 与 Worker 独立模型和思考强度配置**
    - 每个 Bot 可以在 `bot.json` 或 `/pi-bots config` 中分别指定 **Bot 自身默认（`model` / `thinking`）** 与 **派出 Worker 默认（`workerModel` / `workerThinking`）**，留空则沿用 Pi 全局默认。
    - 切换 Bot 或被其他 Bot 唤醒时自动按该 Bot 的模型与思考强度运行；派 Worker 时自动沿用该 Bot 的 Worker 默认配置，单次调用传参可随时临时覆盖。
+7. **全命令多级智能补全 & 双语菜单（默认英文，一键切中文）**
+   - 输入 `/pi-bots ` 后自动提示所有子命令、二级参数、已有 Bot、可用模型列表、思考强度档位与记忆关键词；上下键选择、`Tab`/回车补全，到达最后一级直接回车即可执行，按 `Esc` 随时退出菜单。
+   - 所有交互菜单与补全提示默认英文（`en`），通过 `/pi-bots lang zh` 或总菜单的 `Language / 切换语言` 可即时切换为简体中文并持久生效。
 
 ---
 
@@ -242,11 +245,12 @@ pi
 
 | 用途 | 命令 / 快捷键 |
 |---|---|
-| 打开 `/pi-bots` 交互总菜单 | `/pi-bots` |
+| 打开 `/pi-bots` 交互总菜单（`Esc` 退出） | `/pi-bots` |
+| 切换菜单与补全提示语言（默认英文） | `/pi-bots lang [en\|zh]` |
 | 新建 / 切换 / 删除 Bot | `/pi-bots create` · `/pi-bots use <名>` · `/pi-bots delete <名>` |
 | 配置 Bot / Worker 模型与思考强度 | `/pi-bots config`（或 `/pi-bots config model\|thinking\|worker-model\|worker-thinking <值\|default>`） |
 | 查看状态看板 / 传话 / Workers | `/pi-bots items [--all]` · `/pi-bots mail` · `/pi-bots workers` |
-| 查看记忆 / 忘却一条记忆 | `/pi-bots memory` · `/pi-bots forget <关键词>` |
+| 查看记忆 / 忘却单条或清空全部记忆 | `/pi-bots memory` · `/pi-bots forget <关键词\|--all>` |
 | 启动时直接指定 Bot | `pi --bot <名称或目录>` |
 | 重载扩展与 Skill | `/reload` |
 | 切换思考强度（低/中/高/xhigh） | `Shift + Tab` 或 `/thinking <level>`（`Ctrl + S` 保存为默认） |
@@ -259,6 +263,7 @@ pi
 - `PI_BOTS_DIR`：覆盖默认 Bot 目录（默认 `~/.pi/bots`）
 - `PI_WORKTREES_DIR`：覆盖默认 Worker Worktree 目录（默认 `~/.pi/worktrees`）
 - `PI_BOTS_STATE_DIR`：覆盖默认状态存储目录（默认 `~/.pi/agent/pi-bots-state`）
+- `PI_BOTS_LANG`：覆盖默认界面语言（`en` 或 `zh`，默认 `en`）
 
 ## License
 

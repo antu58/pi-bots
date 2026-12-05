@@ -6,6 +6,8 @@ import { afterEach, beforeEach, describe, it } from "bun:test";
 
 import { deleteBotCompletely } from "../bot-lifecycle.ts";
 import { getBotRoster, sendBotMail } from "../bot-messenger.ts";
+import { getPiBotsArgumentCompletions } from "../completions.ts";
+import { getUiLocale, setUiLocale } from "../i18n.ts";
 import {
   createBot,
   detectBotFromCwd,
@@ -26,6 +28,7 @@ import {
   updateItem,
 } from "../items-store.ts";
 import {
+  clearAllMemoryFacts,
   forgetMemoryFact,
   reconcileMemoryProtection,
   rememberMemoryFact,
@@ -47,6 +50,7 @@ describe("@antu58/pi-bots unit tests", () => {
     process.env.PI_BOTS_DIR = botsRoot;
     process.env.PI_BOTS_STATE_DIR = stateDir;
     process.env.PI_WORKTREES_DIR = worktreesDir;
+    delete process.env.PI_BOTS_LANG;
   });
 
   afterEach(() => {
@@ -54,10 +58,11 @@ describe("@antu58/pi-bots unit tests", () => {
     delete process.env.PI_BOTS_STATE_DIR;
     delete process.env.PI_WORKTREES_DIR;
     delete process.env.PI_BOTS_HOP_DEPTH;
+    delete process.env.PI_BOTS_LANG;
     fs.rmSync(tmpRoot, { recursive: true, force: true });
   });
 
-  it("creates Orca-compatible bot home and repairs managed files without touching SOUL/MEMORY", () => {
+  it("creates structured bot home and repairs managed files without touching SOUL/MEMORY", () => {
     const bot = createBot({ name: "开发橙", purpose: "负责全栈研发" });
     assert.ok(fs.existsSync(path.join(bot.homeDir, "bot.json")));
     assert.ok(fs.existsSync(path.join(bot.homeDir, "AGENTS.md")));
@@ -115,6 +120,15 @@ describe("@antu58/pi-bots unit tests", () => {
     const prompt = buildBotSystemPromptSection(bot, readBotPromptSnapshot(bot));
     assert.match(prompt, /You are 运维橙/);
     assert.match(prompt, /2299/);
+
+    // Clear all memory facts cleanly without triggering put-back
+    rememberMemoryFact(bot.homeDir, bot.config.id, "额外事实 XYZ", { date: "2026-12-05" });
+    const cleared = clearAllMemoryFacts(bot.homeDir, bot.config.id);
+    assert.equal(cleared.ok, true);
+    assert.equal(cleared.removed.length, 2);
+    assert.equal(reconcileMemoryProtection(bot.homeDir, bot.config.id).restored.length, 0);
+    assert.match(fs.readFileSync(memPath, "utf8"), /^# Memory/);
+    assert.doesNotMatch(fs.readFileSync(memPath, "utf8"), /2299|XYZ/);
   });
 
   it("manages items board, roster, hop guard, and clean bot deletion", () => {
@@ -218,5 +232,93 @@ describe("@antu58/pi-bots unit tests", () => {
     assert.equal(reset.config.thinking, null);
     assert.equal(reset.config.workerModel, null);
     assert.equal(reset.config.workerThinking, null);
+  });
+
+  it("provides full multi-level argument completions with default English and instant Chinese switching", () => {
+    assert.equal(getUiLocale(), "en");
+    const moto = createBot({ name: "摩托橙", purpose: "探索摩托车软件", folder: "moto" });
+    rememberMemoryFact(moto.homeDir, moto.config.id, "26 款本田 NS150GX 仪表投屏", { date: "2026-12-05" });
+
+    const deps = {
+      getActiveBot: () => moto,
+      getAvailableModels: () => [
+        { provider: "openai-codex", id: "gpt-6.2-sol" },
+        { provider: "anthropic", id: "claude-sonnet-4" },
+      ],
+    };
+
+    // Level 1: empty -> all subcommands with English descriptions by default
+    const lv1 = getPiBotsArgumentCompletions("", deps);
+    assert.ok(lv1 && lv1.length >= 15);
+    assert.ok(lv1.every((it) => Boolean(it.description)));
+    const configItemEn = lv1.find((it) => it.label === "config");
+    assert.match(configItemEn?.description ?? "", /Configure Bot/);
+
+    // Switch to Chinese -> descriptions update immediately & persist in state dir
+    setUiLocale("zh");
+    assert.equal(getUiLocale(), "zh");
+    const lv1Zh = getPiBotsArgumentCompletions("", deps);
+    const configItemZh = lv1Zh?.find((it) => it.label === "config");
+    assert.match(configItemZh?.description ?? "", /配置/);
+
+    // /pi-bots lang completions
+    const langChoices = getPiBotsArgumentCompletions("lang ", deps);
+    assert.ok(langChoices?.some((it) => it.label === "en" && it.value === "lang en"));
+    assert.ok(langChoices?.some((it) => it.label === "zh" && it.value === "lang zh"));
+    assert.equal(getPiBotsArgumentCompletions("lang en", deps), null);
+    assert.equal(getPiBotsArgumentCompletions("lang zh", deps), null);
+
+    // Switch back to English for remaining checks
+    setUiLocale("en");
+    assert.equal(getUiLocale(), "en");
+
+    // Typing 'c' -> config & create with trailing space
+    const lv1c = getPiBotsArgumentCompletions("c", deps);
+    assert.ok(lv1c?.some((it) => it.label === "config" && it.value === "config "));
+
+    // Leaf subcommand typed completely -> null so Enter executes immediately
+    assert.equal(getPiBotsArgumentCompletions("list", deps), null);
+    assert.equal(getPiBotsArgumentCompletions("status", deps), null);
+
+    // Level 2: 'config w' -> worker-model & worker-thinking with trailing space
+    const lv2w = getPiBotsArgumentCompletions("config w", deps);
+    assert.ok(lv2w?.some((it) => it.label === "worker-thinking" && it.value === "config worker-thinking "));
+    assert.ok(lv2w?.some((it) => it.label === "worker-model" && it.value === "config worker-model "));
+    // Leaf config key -> null so Enter executes
+    assert.equal(getPiBotsArgumentCompletions("config show", deps), null);
+    assert.equal(getPiBotsArgumentCompletions("config reset", deps), null);
+
+    // Level 3: 'config worker-thinking ' -> all thinking levels + default
+    const lv3t = getPiBotsArgumentCompletions("config worker-thinking ", deps);
+    assert.ok(lv3t?.some((it) => it.label === "medium" && it.value === "config worker-thinking medium"));
+    assert.ok(lv3t?.some((it) => it.label === "high" && Boolean(it.description)));
+    // Exact final value -> null so Enter executes immediately
+    assert.equal(getPiBotsArgumentCompletions("config worker-thinking medium", deps), null);
+
+    // Level 3: 'config worker-model gpt' -> fuzzy filters available models
+    const lv3m = getPiBotsArgumentCompletions("config worker-model gpt", deps);
+    assert.equal(lv3m?.length, 1);
+    assert.equal(lv3m?.[0].value, "config worker-model openai-codex/gpt-6.2-sol");
+    assert.equal(getPiBotsArgumentCompletions("config worker-model openai-codex/gpt-6.2-sol", deps), null);
+
+    // Bot choices: use & delete (plus --force on level 3)
+    const useItems = getPiBotsArgumentCompletions("use 摩", deps);
+    assert.equal(useItems?.[0].value, "use moto");
+    assert.equal(getPiBotsArgumentCompletions("use moto", deps), null);
+    const delForce = getPiBotsArgumentCompletions("delete moto ", deps);
+    assert.equal(delForce?.[0].value, "delete moto --force");
+
+    // Memory forget live suggestions & --all clear option
+    const forgetAllChoices = getPiBotsArgumentCompletions("forget ", deps);
+    assert.equal(forgetAllChoices?.[0].label, "--all");
+    assert.equal(forgetAllChoices?.[0].value, "forget --all");
+    assert.equal(getPiBotsArgumentCompletions("forget --all", deps), null);
+    const forgetItems = getPiBotsArgumentCompletions("forget NS150", deps);
+    assert.ok(forgetItems && forgetItems.length === 1);
+    assert.match(forgetItems[0].value, /NS150GX/);
+
+    // items --all
+    const itemsFlag = getPiBotsArgumentCompletions("items ", deps);
+    assert.equal(itemsFlag?.[0].value, "items --all");
   });
 });

@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.3.0] - 2026-12-05
+
+- **Full Multi-Level Command Autocomplete**: Context-aware completions across all `/pi-bots` subcommands, live bots, available models, thinking levels, flags, and `MEMORY.md` facts, with immediate `Enter` execution on leaf commands.
+- **Bilingual UI (English Default + Chinese Toggle)**: Menus, prompts, and completion descriptions default to English (`en`) and can be switched to Simplified Chinese (`zh`) anytime via `/pi-bots lang [en|zh]` or the main menu (`PI_BOTS_LANG` override supported).
+- **Clear All Bot Memory (`/pi-bots forget --all`)**: Clear all `MEMORY.md` entries of the active bot with interactive confirmation while keeping `MEMORY.md` header and `memory/<topic>.md` files intact (and updating the protection baseline cleanly).
+- **Standalone Docs & Metadata**: Cleaned up package metadata, README, prompts, and UI copy so `@antu58/pi-bots` describes its own capabilities accurately without misleading third-party comparisons.
+
 ## [0.2.0] - 2026-12-05
 
 - **Per-Bot & Per-Worker Model / Thinking Defaults**: Each bot's `bot.json` now supports independent optional `model`, `thinking`, `workerModel`, and `workerThinking` settings (unset fields inherit Pi's global defaults).
@@ -9,7 +16,7 @@
 ## [0.1.0] - 2026-12-05
 
 - Initial public release of `@antu58/pi-bots` for Pi coding agent (`>= 1.8.0`).
-- **Persistent Bot Homes (`~/.pi/bots/`)**: Orca-style directory layout (`bot.json`, `AGENTS.md`, `CLAUDE.md`, `SOUL.md`, `MEMORY.md`, `memory/journal/`, `skills/`) with managed-file self-healing.
+- **Persistent Bot Homes (`~/.pi/bots/`)**: Structured per-bot directory layout (`bot.json`, `AGENTS.md`, `CLAUDE.md`, `SOUL.md`, `MEMORY.md`, `memory/journal/`, `skills/`) with managed-file self-healing.
 - **Protected Memory Rules**: Dated newest-first facts, automatic secret rejection, explicit `bot_memory_forget` / `/pi-bots forget`, and automatic put-back restoration on unauthorized direct deletions.
 - **Isolated Git Worktree Workers**: Background persistent Pi workers under `~/.pi/worktrees/<repo>/<task>/` on `pi-worker/*` branches, automatic completion wakeup, same-session follow-ups (`bot_worker_send`), log inspection, and cleanup.
 - **Multi-Bot Collaboration**: On-demand bot roster (`bot_list`), async `question` / `handoff` messaging with on-demand wakeup and 2-hop loop protection, and support for `Bot → Bot → Worker` handoff chains.

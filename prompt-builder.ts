@@ -124,7 +124,7 @@ export function buildBotSystemPromptSection(
     `- Before answering about a past choice, rule, or preference that \`MEMORY.md\` doesn't show, look it up with \`bot_memory_search\` (or check \`memory/\`). If nothing is found, say you did not find a record of it.`,
     `- \`AGENTS.md\`, \`CLAUDE.md\`, and \`bot.json\` are managed by pi-bots; edits to them are replaced.`,
     "",
-    "## Worker Delegation Rules (Orca Mode)",
+    "## Worker Delegation Rules",
     "",
     `- For code changes, debugging, or repo tasks in a target project, delegate execution to a Pi Worker via \`bot_worker_start\` instead of editing project files directly from the bot's home session.`,
     `- By default \`bot_worker_start\` creates an isolated Git worktree under \`~/.pi/worktrees/<repo>/<task>/\` on a dedicated \`pi-worker/<task>\` branch and runs an independent background Pi session.`,

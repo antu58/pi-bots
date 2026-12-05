@@ -13,6 +13,8 @@ import {
   stopBotMail,
 } from "./bot-messenger.js";
 import { deleteBotCompletely } from "./bot-lifecycle.js";
+import { getPiBotsArgumentCompletions } from "./completions.js";
+import { getUiLocale, normalizeLocale, setUiLocale, tr } from "./i18n.js";
 import {
   type BotRecord,
   VALID_THINKING_LEVELS,
@@ -39,6 +41,7 @@ import {
   updateItem,
 } from "./items-store.js";
 import {
+  clearAllMemoryFacts,
   forgetMemoryFact,
   parseMemoryFacts,
   reconcileMemoryProtection,
@@ -72,34 +75,6 @@ interface ActiveBotEntryData {
   folder: string | null;
   botId: string | null;
 }
-
-const SUBCOMMANDS = [
-  "create",
-  "use",
-  "config",
-  "delete",
-  "list",
-  "status",
-  "memory",
-  "forget",
-  "items",
-  "mail",
-  "workers",
-  "worker-log",
-  "worker-stop",
-  "worker-clean",
-  "off",
-  "help",
-] as const;
-
-const CONFIG_KEYS = [
-  "show",
-  "model",
-  "thinking",
-  "worker-model",
-  "worker-thinking",
-  "reset",
-] as const;
 
 function parseArgs(raw: string): string[] {
   const tokens: string[] = [];
@@ -857,7 +832,7 @@ export default function piBotsExtension(pi: ExtensionAPI): void {
     },
   });
 
-  // --- Items Status Board Tools (Orca Mode: status never wakes) ---
+  // --- Items Status Board Tools (status updates do not wake other bots) ---
 
   pi.registerTool({
     name: "bot_item_add",
@@ -1134,7 +1109,7 @@ export default function piBotsExtension(pi: ExtensionAPI): void {
     },
   });
 
-  // --- Worker Orchestration Tools (Orca Mode) ---
+  // --- Worker Orchestration Tools ---
 
   pi.registerTool({
     name: "bot_worker_start",
@@ -1430,58 +1405,69 @@ export default function piBotsExtension(pi: ExtensionAPI): void {
   // --- /pi-bots Slash Command ---
 
   pi.registerCommand("pi-bots", {
-    description: "管理 ~/.pi/bots 下的多 Bot、状态看板（Items）、异步传话与隔离 Worktree Workers",
+    description:
+      "Manage persistent bots (~/.pi/bots), items board, async mail, and isolated worktree workers",
     getArgumentCompletions(argumentPrefix) {
-      const trimmed = argumentPrefix.trimStart();
-      if (!trimmed.includes(" ")) {
-        const matched = SUBCOMMANDS.filter((cmd) => cmd.startsWith(trimmed.toLowerCase()));
-        return matched.map((cmd) => ({ value: cmd, label: cmd }));
-      }
-      const parts = trimmed.split(/\s+/);
-      const sub = parts[0]?.toLowerCase();
-      const prefix = (parts[1] ?? "").toLowerCase();
-      if (sub === "config") {
-        if (parts.length <= 2) {
-          return CONFIG_KEYS.filter((k) => k.startsWith(prefix)).map((k) => ({
-            value: `config ${k}`,
-            label: k,
-          }));
-        }
-        const key = parts[1]?.toLowerCase();
-        const valPrefix = (parts[2] ?? "").toLowerCase();
-        if (key === "thinking" || key === "worker-thinking") {
-          return [...VALID_THINKING_LEVELS, "default"]
-            .filter((lvl) => lvl.startsWith(valPrefix))
-            .map((lvl) => ({ value: `config ${key} ${lvl}`, label: lvl }));
-        }
-        return null;
-      }
-      if (sub === "use" || sub === "delete") {
-        return listBots()
-          .filter(
-            (b) =>
-              b.folder.toLowerCase().startsWith(prefix) ||
-              b.config.name.toLowerCase().startsWith(prefix)
-          )
-          .map((b) => ({
-            value: `${sub} ${b.folder}`,
-            label: `${b.config.name} (${b.folder})`,
-          }));
-      }
-      if (sub === "worker-log" || sub === "worker-stop" || sub === "worker-clean") {
-        return listWorkers()
-          .filter((w) => w.id.toLowerCase().startsWith(prefix))
-          .map((w) => ({
-            value: `${sub} ${w.id}`,
-            label: formatWorkerRow(w),
-          }));
-      }
-      return null;
+      return getPiBotsArgumentCompletions(argumentPrefix, {
+        getActiveBot: () => activeBot,
+        getAvailableModels: () => {
+          try {
+            return latestCtx?.modelRegistry.getAvailable() ?? [];
+          } catch {
+            return [];
+          }
+        },
+      });
     },
     async handler(args, ctx) {
       latestCtx = ctx;
       const tokens = parseArgs(args);
       const sub = tokens[0]?.toLowerCase();
+
+      const pickAction = async <T extends string>(
+        title: string,
+        items: Array<{ id: T; label: string }>
+      ): Promise<T | undefined> => {
+        const labels = items.map((it) => it.label);
+        const picked = await ctx.ui.select(title, labels);
+        if (!picked) return undefined;
+        const idx = labels.indexOf(picked);
+        return idx >= 0 ? items[idx].id : undefined;
+      };
+
+      const handleLangInteractive = async (langArg?: string) => {
+        let target = normalizeLocale(langArg);
+        if (!target) {
+          if (langArg?.trim()) {
+            ctx.ui.notify(
+              tr(
+                `Unsupported language "${langArg}". Use "en" (English) or "zh" (简体中文).`,
+                `不支持的语言 "${langArg}"，可选值：en（English）或 zh（简体中文）。`
+              ),
+              "warning"
+            );
+            return;
+          }
+          if (!ctx.hasUI) return;
+          const current = getUiLocale();
+          const picked = await pickAction(
+            `Language / 切换语言 (${current === "zh" ? "当前：简体中文" : "current: English"})`,
+            [
+              { id: "en" as const, label: `English${current === "en" ? " [current]" : ""}` },
+              { id: "zh" as const, label: `简体中文 (Chinese)${current === "zh" ? " [当前]" : ""}` },
+            ]
+          );
+          if (!picked) return;
+          target = picked;
+        }
+        setUiLocale(target);
+        ctx.ui.notify(
+          target === "zh"
+            ? "已切换插件菜单语言为：简体中文（即刻生效，补全提示与菜单已同步）"
+            : "Plugin UI language set to: English (active immediately for menus and completions)",
+          "info"
+        );
+      };
 
       const handleCreateInteractive = async (initialName?: string, initialPurpose?: string) => {
         let name = initialName?.trim();
@@ -1489,24 +1475,33 @@ export default function piBotsExtension(pi: ExtensionAPI): void {
 
         if (!name) {
           if (!ctx.hasUI) {
-            throw new Error("用法：/pi-bots create <名称> [职责简介]");
+            throw new Error(tr("Usage: /pi-bots create <name> [purpose]", "用法：/pi-bots create <名称> [职责简介]"));
           }
-          const inputName = await ctx.ui.input("新建 Bot 名称", "例如：开发橙 / 运维橙");
+          const inputName = await ctx.ui.input(
+            tr("New bot name", "新建 Bot 名称"),
+            tr("e.g. dev-bot / ops-bot", "例如：开发橙 / 运维橙")
+          );
           if (!inputName?.trim()) return;
           name = inputName.trim();
         }
 
         if (purpose === undefined && ctx.hasUI) {
           const inputPurpose = await ctx.ui.input(
-            `一句话描述 ${name} 的职责（可留空回车跳过）`,
-            "例如：负责全栈开发、调试与项目知识维护"
+            tr(
+              `One-sentence purpose for ${name} (optional, Enter to skip)`,
+              `一句话描述 ${name} 的职责（可留空回车跳过）`
+            ),
+            tr("e.g. Full-stack engineering & debugging", "例如：负责全栈开发、调试与项目知识维护")
           );
           purpose = inputPurpose?.trim() ?? "";
         }
 
         const created = createBot({ name, purpose });
         await activateBot(created, ctx, true);
-        const msg = `已创建并启用 Bot「${created.config.name}」\n目录：${created.homeDir}\n结构：AGENTS.md / CLAUDE.md / SOUL.md / MEMORY.md / bot.json / memory/ / skills/`;
+        const msg = tr(
+          `Created and activated bot "${created.config.name}"\nHome: ${created.homeDir}\nLayout: AGENTS.md / CLAUDE.md / SOUL.md / MEMORY.md / bot.json / memory/ / skills/`,
+          `已创建并启用 Bot「${created.config.name}」\n目录：${created.homeDir}\n结构：AGENTS.md / CLAUDE.md / SOUL.md / MEMORY.md / bot.json / memory/ / skills/`
+        );
         if (ctx.hasUI) {
           ctx.ui.notify(msg, "info");
         }
@@ -1516,7 +1511,13 @@ export default function piBotsExtension(pi: ExtensionAPI): void {
         const bots = listBots();
         if (bots.length === 0) {
           if (ctx.hasUI) {
-            ctx.ui.notify(`当前 ${getBotsRoot()} 下还没有 Bot，可先运行 /pi-bots create 创建。`, "info");
+            ctx.ui.notify(
+              tr(
+                `No bots found under ${getBotsRoot()}. Run /pi-bots create to create one.`,
+                `当前 ${getBotsRoot()} 下还没有 Bot，可先运行 /pi-bots create 创建。`
+              ),
+              "info"
+            );
           }
           return;
         }
@@ -1526,17 +1527,23 @@ export default function piBotsExtension(pi: ExtensionAPI): void {
           target = resolveBot(query);
           if (!target) {
             if (ctx.hasUI) {
-              ctx.ui.notify(`未找到名为 "${query}" 的 Bot。可用 /pi-bots list 查看全部。`, "warning");
+              ctx.ui.notify(
+                tr(
+                  `Bot "${query}" not found. Run /pi-bots list to inspect all bots.`,
+                  `未找到名为 "${query}" 的 Bot。可用 /pi-bots list 查看全部。`
+                ),
+                "warning"
+              );
             }
             return;
           }
         } else if (ctx.hasUI) {
           const roster = getBotRoster();
           const labels = roster.map((r) => {
-            const mark = activeBot?.config.id === r.id ? " [当前]" : "";
+            const mark = activeBot?.config.id === r.id ? tr(" [active]", " [当前]") : "";
             return `${r.name} (${r.folder})${mark} — ${r.summary}`;
           });
-          const picked = await ctx.ui.select("选择要启用的 Bot", labels);
+          const picked = await ctx.ui.select(tr("Select bot to activate", "选择要启用的 Bot"), labels);
           if (!picked) return;
           const idx = labels.indexOf(picked);
           target = idx >= 0 ? resolveBot(roster[idx].id) : null;
@@ -1544,35 +1551,65 @@ export default function piBotsExtension(pi: ExtensionAPI): void {
 
         if (!target) return;
         await activateBot(target, ctx, true);
+        const inheritLabel = tr("global default", "沿用全局");
         const runtimeHint =
           target.config.model || target.config.thinking
-            ? `\n默认运行配置：模型=${target.config.model || "沿用全局"} · 思考=${target.config.thinking || "沿用全局"}`
+            ? tr(
+                `\nDefault runtime: model=${target.config.model || inheritLabel} · thinking=${target.config.thinking || inheritLabel}`,
+                `\n默认运行配置：模型=${target.config.model || inheritLabel} · 思考=${target.config.thinking || inheritLabel}`
+              )
             : "";
         if (ctx.hasUI) {
-          ctx.ui.notify(`已切换到 Bot「${target.config.name}」（${target.homeDir}）${runtimeHint}`, "info");
+          ctx.ui.notify(
+            tr(
+              `Switched to bot "${target.config.name}" (${target.homeDir})${runtimeHint}`,
+              `已切换到 Bot「${target.config.name}」（${target.homeDir}）${runtimeHint}`
+            ),
+            "info"
+          );
         }
       };
 
-      const formatBotConfigSummary = (bot: BotRecord): string =>
-        [
-          `Bot「${bot.config.name}」(${bot.folder}) 模型与思考强度配置：`,
-          `- Bot 自身默认模型：${bot.config.model || "(沿用 Pi 全局默认)"}`,
-          `- Bot 自身默认思考：${bot.config.thinking || "(沿用 Pi 全局默认)"}`,
-          `- Worker 默认模型：${bot.config.workerModel || "(沿用 Pi 全局默认)"}`,
-          `- Worker 默认思考：${bot.config.workerThinking || "(沿用 Pi 全局默认)"}`,
+      const formatBotConfigSummary = (bot: BotRecord): string => {
+        const inheritLabel = tr("(inherit Pi global default)", "(沿用 Pi 全局默认)");
+        return [
+          tr(
+            `Model & thinking config for "${bot.config.name}" (${bot.folder}):`,
+            `Bot「${bot.config.name}」(${bot.folder}) 模型与思考强度配置：`
+          ),
+          tr(
+            `- Bot default model: ${bot.config.model || inheritLabel}`,
+            `- Bot 自身默认模型：${bot.config.model || inheritLabel}`
+          ),
+          tr(
+            `- Bot default thinking: ${bot.config.thinking || inheritLabel}`,
+            `- Bot 自身默认思考：${bot.config.thinking || inheritLabel}`
+          ),
+          tr(
+            `- Worker default model: ${bot.config.workerModel || inheritLabel}`,
+            `- Worker 默认模型：${bot.config.workerModel || inheritLabel}`
+          ),
+          tr(
+            `- Worker default thinking: ${bot.config.workerThinking || inheritLabel}`,
+            `- Worker 默认思考：${bot.config.workerThinking || inheritLabel}`
+          ),
         ].join("\n");
+      };
 
       const pickModelInteractive = async (title: string): Promise<string | null | undefined> => {
         const available = ctx.modelRegistry.getAvailable();
         const modelIds = Array.from(new Set(available.map((m) => `${m.provider}/${m.id}`))).sort();
-        const RESET_OPT = "恢复沿用 Pi 全局默认";
-        const CUSTOM_OPT = "手动输入 provider/model ...";
+        const RESET_OPT = tr("Inherit Pi global default", "恢复沿用 Pi 全局默认");
+        const CUSTOM_OPT = tr("Enter provider/model manually...", "手动输入 provider/model ...");
         const options = [RESET_OPT, ...modelIds.slice(0, 40), CUSTOM_OPT];
         const chosen = await ctx.ui.select(title, options);
         if (!chosen) return undefined;
         if (chosen === RESET_OPT) return null;
         if (chosen === CUSTOM_OPT) {
-          const manual = await ctx.ui.input(title, "例如：openai-codex/gpt-6.2-sol（留空取消）");
+          const manual = await ctx.ui.input(
+            title,
+            tr("e.g. openai-codex/gpt-6.2-sol (empty to cancel)", "例如：openai-codex/gpt-6.2-sol（留空取消）")
+          );
           if (manual === undefined || !manual.trim()) return undefined;
           return manual.trim();
         }
@@ -1580,7 +1617,7 @@ export default function piBotsExtension(pi: ExtensionAPI): void {
       };
 
       const pickThinkingInteractive = async (title: string): Promise<string | null | undefined> => {
-        const RESET_OPT = "恢复沿用 Pi 全局默认";
+        const RESET_OPT = tr("Inherit Pi global default", "恢复沿用 Pi 全局默认");
         const options = [RESET_OPT, ...VALID_THINKING_LEVELS];
         const chosen = await ctx.ui.select(title, options);
         if (!chosen) return undefined;
@@ -1589,7 +1626,13 @@ export default function piBotsExtension(pi: ExtensionAPI): void {
 
       const handleConfigInteractive = async (keyArg?: string, valueArg?: string) => {
         if (!activeBot) {
-          ctx.ui.notify("当前未启用 Bot，请先运行 /pi-bots use <名称> 后再配置模型与思考强度。", "warning");
+          ctx.ui.notify(
+            tr(
+              "No active bot. Run /pi-bots use <name> first.",
+              "当前未启用 Bot，请先运行 /pi-bots use <名称> 后再配置模型与思考强度。"
+            ),
+            "warning"
+          );
           return;
         }
 
@@ -1606,7 +1649,13 @@ export default function piBotsExtension(pi: ExtensionAPI): void {
             workerModel: null,
             workerThinking: null,
           });
-          ctx.ui.notify(`已将 Bot「${activeBot.config.name}」的模型与思考强度全部恢复为沿用 Pi 全局默认。`, "info");
+          ctx.ui.notify(
+            tr(
+              `Reset model & thinking config for "${activeBot.config.name}" to inherit Pi global defaults.`,
+              `已将 Bot「${activeBot.config.name}」的模型与思考强度全部恢复为沿用 Pi 全局默认。`
+            ),
+            "info"
+          );
           return;
         }
 
@@ -1614,13 +1663,21 @@ export default function piBotsExtension(pi: ExtensionAPI): void {
           let val: string | null | undefined = valueArg?.trim();
           if (!val && ctx.hasUI) {
             if (key === "model") {
-              val = await pickModelInteractive(`选择「${activeBot.config.name}」默认模型`);
+              val = await pickModelInteractive(
+                tr(`Default model for "${activeBot.config.name}"`, `选择「${activeBot.config.name}」默认模型`)
+              );
             } else if (key === "worker-model") {
-              val = await pickModelInteractive(`选择「${activeBot.config.name}」Worker 默认模型`);
+              val = await pickModelInteractive(
+                tr(`Worker default model for "${activeBot.config.name}"`, `选择「${activeBot.config.name}」Worker 默认模型`)
+              );
             } else if (key === "thinking") {
-              val = await pickThinkingInteractive(`选择「${activeBot.config.name}」默认思考强度`);
+              val = await pickThinkingInteractive(
+                tr(`Default thinking level for "${activeBot.config.name}"`, `选择「${activeBot.config.name}」默认思考强度`)
+              );
             } else {
-              val = await pickThinkingInteractive(`选择「${activeBot.config.name}」Worker 默认思考强度`);
+              val = await pickThinkingInteractive(
+                tr(`Worker default thinking level for "${activeBot.config.name}"`, `选择「${activeBot.config.name}」Worker 默认思考强度`)
+              );
             }
           }
           if (val === undefined) return;
@@ -1636,44 +1693,75 @@ export default function piBotsExtension(pi: ExtensionAPI): void {
           if (key === "model" || key === "thinking") {
             await applyBotRuntimeModelSettings(activeBot, ctx);
           }
-          ctx.ui.notify(`配置已保存：\n${formatBotConfigSummary(activeBot)}`, "info");
+          ctx.ui.notify(
+            tr(
+              `Saved:\n${formatBotConfigSummary(activeBot)}`,
+              `配置已保存：\n${formatBotConfigSummary(activeBot)}`
+            ),
+            "info"
+          );
           return;
         }
 
-        if (!ctx.hasUI) {
-          return;
-        }
+        if (!ctx.hasUI) return;
 
-        const actions = [
-          `设置 Bot 自身默认模型（当前：${activeBot.config.model || "全局默认"}）`,
-          `设置 Bot 自身默认思考强度（当前：${activeBot.config.thinking || "全局默认"}）`,
-          `设置 Worker 默认模型（当前：${activeBot.config.workerModel || "全局默认"}）`,
-          `设置 Worker 默认思考强度（当前：${activeBot.config.workerThinking || "全局默认"}）`,
-          "查看当前完整配置",
-          "全部恢复沿用全局默认",
-        ];
-        const picked = await ctx.ui.select(`配置「${activeBot.config.name}」模型与思考强度`, actions);
+        const inheritTag = tr("global default", "全局默认");
+        const picked = await pickAction(
+          tr(
+            `Configure "${activeBot.config.name}" model & thinking`,
+            `配置「${activeBot.config.name}」模型与思考强度`
+          ),
+          [
+            {
+              id: "model" as const,
+              label: tr(
+                `Bot default model (current: ${activeBot.config.model || inheritTag})`,
+                `设置 Bot 自身默认模型（当前：${activeBot.config.model || inheritTag}）`
+              ),
+            },
+            {
+              id: "thinking" as const,
+              label: tr(
+                `Bot default thinking (current: ${activeBot.config.thinking || inheritTag})`,
+                `设置 Bot 自身默认思考强度（当前：${activeBot.config.thinking || inheritTag}）`
+              ),
+            },
+            {
+              id: "worker-model" as const,
+              label: tr(
+                `Worker default model (current: ${activeBot.config.workerModel || inheritTag})`,
+                `设置 Worker 默认模型（当前：${activeBot.config.workerModel || inheritTag}）`
+              ),
+            },
+            {
+              id: "worker-thinking" as const,
+              label: tr(
+                `Worker default thinking (current: ${activeBot.config.workerThinking || inheritTag})`,
+                `设置 Worker 默认思考强度（当前：${activeBot.config.workerThinking || inheritTag}）`
+              ),
+            },
+            {
+              id: "show" as const,
+              label: tr("Show full config", "查看当前完整配置"),
+            },
+            {
+              id: "reset" as const,
+              label: tr("Reset all to global defaults", "全部恢复沿用全局默认"),
+            },
+          ]
+        );
         if (!picked) return;
-        if (picked.startsWith("设置 Bot 自身默认模型")) {
-          await handleConfigInteractive("model");
-        } else if (picked.startsWith("设置 Bot 自身默认思考")) {
-          await handleConfigInteractive("thinking");
-        } else if (picked.startsWith("设置 Worker 默认模型")) {
-          await handleConfigInteractive("worker-model");
-        } else if (picked.startsWith("设置 Worker 默认思考")) {
-          await handleConfigInteractive("worker-thinking");
-        } else if (picked.startsWith("查看")) {
-          ctx.ui.notify(formatBotConfigSummary(activeBot), "info");
-        } else if (picked.startsWith("全部恢复")) {
-          await handleConfigInteractive("reset");
-        }
+        await handleConfigInteractive(picked);
       };
 
       const handleDeleteInteractive = async (query?: string, force = false) => {
         const bots = listBots();
         if (bots.length === 0) {
           if (ctx.hasUI) {
-            ctx.ui.notify(`当前 ${getBotsRoot()} 下没有可删除的 Bot。`, "info");
+            ctx.ui.notify(
+              tr(`No bots found under ${getBotsRoot()}.`, `当前 ${getBotsRoot()} 下没有可删除的 Bot。`),
+              "info"
+            );
           }
           return;
         }
@@ -1683,17 +1771,26 @@ export default function piBotsExtension(pi: ExtensionAPI): void {
           target = resolveBot(query);
           if (!target) {
             if (ctx.hasUI) {
-              ctx.ui.notify(`未找到名为 "${query}" 的 Bot。可用 /pi-bots list 查看全部。`, "warning");
+              ctx.ui.notify(
+                tr(
+                  `Bot "${query}" not found. Run /pi-bots list to inspect all bots.`,
+                  `未找到名为 "${query}" 的 Bot。可用 /pi-bots list 查看全部。`
+                ),
+                "warning"
+              );
             }
             return;
           }
         } else if (ctx.hasUI) {
           const roster = getBotRoster();
           const labels = roster.map((r) => {
-            const mark = activeBot?.config.id === r.id ? " [当前]" : "";
+            const mark = activeBot?.config.id === r.id ? tr(" [active]", " [当前]") : "";
             return `${r.name} (${r.folder})${mark} · items:${r.openItems} workers:${r.runningWorkers}`;
           });
-          const picked = await ctx.ui.select("选择要彻底删除的 Bot", labels);
+          const picked = await ctx.ui.select(
+            tr("Select bot to permanently delete", "选择要彻底删除的 Bot"),
+            labels
+          );
           if (!picked) return;
           const idx = labels.indexOf(picked);
           target = idx >= 0 ? resolveBot(roster[idx].id) : null;
@@ -1703,8 +1800,11 @@ export default function piBotsExtension(pi: ExtensionAPI): void {
 
         if (ctx.hasUI) {
           const ok = await ctx.ui.confirm(
-            `确认彻底删除 Bot「${target.config.name}」？`,
-            `将删除 ${target.homeDir} 及其记忆保护状态、独立会话、归属事项、传话记录和关联临时 Worktree/分支（不影响原项目主目录）。`
+            tr(`Delete bot "${target.config.name}" permanently?`, `确认彻底删除 Bot「${target.config.name}」？`),
+            tr(
+              `This removes ${target.homeDir}, its memory state, sessions, owned items, mail logs, and temporary worktrees/branches (your main project repos are untouched).`,
+              `将删除 ${target.homeDir} 及其记忆保护状态、独立会话、归属事项、传话记录和关联临时 Worktree/分支（不影响原项目主目录）。`
+            )
           );
           if (!ok) return;
         }
@@ -1717,10 +1817,18 @@ export default function piBotsExtension(pi: ExtensionAPI): void {
         }
 
         const summaryLines = [
-          `已彻底删除 Bot「${res.bot.config.name}」（${res.bot.folder}）`,
-          `- 清理目录：${res.bot.homeDir}`,
-          `- 清理状态：事项 ${res.removedItems} 条 · 传话 ${res.removedMails} 条 · Worker ${res.removedWorkers} 个（Worktree ${res.removedWorktrees} 个 / 分支 ${res.removedBranches} 个）`,
-          ...(res.warnings.length > 0 ? [`- 注意：${res.warnings.join("；")}`] : []),
+          tr(
+            `Deleted bot "${res.bot.config.name}" (${res.bot.folder})`,
+            `已彻底删除 Bot「${res.bot.config.name}」（${res.bot.folder}）`
+          ),
+          tr(`- Home removed: ${res.bot.homeDir}`, `- 清理目录：${res.bot.homeDir}`),
+          tr(
+            `- Cleaned: ${res.removedItems} items · ${res.removedMails} mails · ${res.removedWorkers} workers (${res.removedWorktrees} worktrees / ${res.removedBranches} branches)`,
+            `- 清理状态：事项 ${res.removedItems} 条 · 传话 ${res.removedMails} 条 · Worker ${res.removedWorkers} 个（Worktree ${res.removedWorktrees} 个 / 分支 ${res.removedBranches} 个）`
+          ),
+          ...(res.warnings.length > 0
+            ? [tr(`- Warnings: ${res.warnings.join("; ")}`, `- 注意：${res.warnings.join("；")}`)]
+            : []),
         ];
         if (ctx.hasUI) {
           ctx.ui.notify(summaryLines.join("\n"), res.warnings.length > 0 ? "warning" : "info");
@@ -1730,20 +1838,35 @@ export default function piBotsExtension(pi: ExtensionAPI): void {
       const showList = () => {
         const roster = getBotRoster();
         if (roster.length === 0) {
-          ctx.ui.notify(`目录 ${getBotsRoot()} 下暂无 Bot。使用 /pi-bots create 创建第一个 Bot。`, "info");
+          ctx.ui.notify(
+            tr(
+              `No bots found under ${getBotsRoot()}. Run /pi-bots create to add one.`,
+              `目录 ${getBotsRoot()} 下暂无 Bot。使用 /pi-bots create 创建第一个 Bot。`
+            ),
+            "info"
+          );
           return;
         }
         const lines = roster.map((r) => {
           const isCurrent = activeBot?.config.id === r.id ? "● " : "  ";
           return `${isCurrent}${r.name} (${r.folder}) · items:${r.openItems} workers:${r.runningWorkers} | ${r.summary}`;
         });
-        ctx.ui.notify(`~/.pi/bots 花名册（共 ${roster.length} 个）：\n${lines.join("\n")}`, "info");
+        ctx.ui.notify(
+          tr(
+            `~/.pi/bots roster (${roster.length}):\n${lines.join("\n")}`,
+            `~/.pi/bots 花名册（共 ${roster.length} 个）：\n${lines.join("\n")}`
+          ),
+          "info"
+        );
       };
 
       const showStatus = () => {
         if (!activeBot) {
           ctx.ui.notify(
-            `当前未启用 Bot（Bot 根目录：${getBotsRoot()}）。运行 /pi-bots 创建或切换。`,
+            tr(
+              `No active bot (root: ${getBotsRoot()}). Run /pi-bots to create or switch.`,
+              `当前未启用 Bot（Bot 根目录：${getBotsRoot()}）。运行 /pi-bots 创建或切换。`
+            ),
             "info"
           );
           return;
@@ -1756,15 +1879,31 @@ export default function piBotsExtension(pi: ExtensionAPI): void {
         const workers = listWorkers({ botId: activeBot.config.id });
         const runningWorkers = workers.filter((w) => w.status === "running").length;
         const runningMails = countRunningMails(activeBot.config.id);
+        const inheritLabel = tr("global default", "沿用全局");
         ctx.ui.notify(
           [
-            `当前 Bot：${activeBot.config.name} (${activeBot.folder})`,
-            `目录：${activeBot.homeDir}`,
-            `Bot 默认运行：模型=${activeBot.config.model || "沿用全局"} · 思考=${activeBot.config.thinking || "沿用全局"}`,
-            `Worker 默认运行：模型=${activeBot.config.workerModel || "沿用全局"} · 思考=${activeBot.config.workerThinking || "沿用全局"}`,
-            `记忆条数：${facts.length}`,
-            `事项看板：${openItems.length} 个进行中/待办（其中 ${needsYou} 个待你确认）`,
-            `Workers：共 ${workers.length} 个（运行中 ${runningWorkers} 个） · 传话中：${runningMails}`,
+            tr(
+              `Active bot: ${activeBot.config.name} (${activeBot.folder})`,
+              `当前 Bot：${activeBot.config.name} (${activeBot.folder})`
+            ),
+            tr(`Home: ${activeBot.homeDir}`, `目录：${activeBot.homeDir}`),
+            tr(
+              `Bot runtime: model=${activeBot.config.model || inheritLabel} · thinking=${activeBot.config.thinking || inheritLabel}`,
+              `Bot 默认运行：模型=${activeBot.config.model || inheritLabel} · 思考=${activeBot.config.thinking || inheritLabel}`
+            ),
+            tr(
+              `Worker runtime: model=${activeBot.config.workerModel || inheritLabel} · thinking=${activeBot.config.workerThinking || inheritLabel}`,
+              `Worker 默认运行：模型=${activeBot.config.workerModel || inheritLabel} · 思考=${activeBot.config.workerThinking || inheritLabel}`
+            ),
+            tr(`Memory facts: ${facts.length}`, `记忆条数：${facts.length}`),
+            tr(
+              `Items: ${openItems.length} open (${needsYou} needs-you)`,
+              `事项看板：${openItems.length} 个进行中/待办（其中 ${needsYou} 个待你确认）`
+            ),
+            tr(
+              `Workers: ${workers.length} total (${runningWorkers} running) · Active mails: ${runningMails}`,
+              `Workers：共 ${workers.length} 个（运行中 ${runningWorkers} 个） · 传话中：${runningMails}`
+            ),
           ].join("\n"),
           "info"
         );
@@ -1772,120 +1911,233 @@ export default function piBotsExtension(pi: ExtensionAPI): void {
 
       const showMemory = () => {
         if (!activeBot) {
-          ctx.ui.notify("当前未启用 Bot，请先 /pi-bots use <名称>。", "warning");
+          ctx.ui.notify(
+            tr("No active bot. Run /pi-bots use <name> first.", "当前未启用 Bot，请先 /pi-bots use <名称>。"),
+            "warning"
+          );
           return;
         }
         enforceActiveBotGuards(ctx);
         const memPath = path.join(activeBot.homeDir, "MEMORY.md");
         const facts = parseMemoryFacts(fs.readFileSync(memPath, "utf8"));
         if (facts.length === 0) {
-          ctx.ui.notify(`${activeBot.config.name} 当前还没有记忆条目（${memPath}）。`, "info");
+          ctx.ui.notify(
+            tr(
+              `${activeBot.config.name} has no memory entries yet (${memPath}).`,
+              `${activeBot.config.name} 当前还没有记忆条目（${memPath}）。`
+            ),
+            "info"
+          );
           return;
         }
         const preview = facts.slice(0, 20).map((f) => f.raw).join("\n");
-        const more = facts.length > 20 ? `\n... 其余 ${facts.length - 20} 条见 ${memPath}` : "";
-        ctx.ui.notify(`${activeBot.config.name} 记忆（共 ${facts.length} 条）：\n${preview}${more}`, "info");
+        const more =
+          facts.length > 20
+            ? tr(`\n... ${facts.length - 20} more in ${memPath}`, `\n... 其余 ${facts.length - 20} 条见 ${memPath}`)
+            : "";
+        ctx.ui.notify(
+          tr(
+            `${activeBot.config.name} memory (${facts.length}):\n${preview}${more}`,
+            `${activeBot.config.name} 记忆（共 ${facts.length} 条）：\n${preview}${more}`
+          ),
+          "info"
+        );
       };
 
       const handleForget = async (queryArg?: string) => {
         if (!activeBot) {
-          ctx.ui.notify("当前未启用 Bot，请先 /pi-bots use <名称>。", "warning");
+          ctx.ui.notify(
+            tr("No active bot. Run /pi-bots use <name> first.", "当前未启用 Bot，请先 /pi-bots use <名称>。"),
+            "warning"
+          );
           return;
         }
         let query = queryArg?.trim();
         if (!query && ctx.hasUI) {
-          query = (await ctx.ui.input("输入要忘却的记忆关键词", "匹配 MEMORY.md 中的某一行"))?.trim();
+          query = (
+            await ctx.ui.input(
+              tr("Keywords of the memory line to forget (or --all to clear all)", "输入要忘却的记忆关键词（输入 --all 可清空全部）"),
+              tr("Matches a line in MEMORY.md", "匹配 MEMORY.md 中的某一行")
+            )
+          )?.trim();
         }
         if (!query) return;
+
+        if (query === "--all" || query === "-a") {
+          enforceActiveBotGuards(ctx);
+          const memPath = path.join(activeBot.homeDir, "MEMORY.md");
+          const facts = parseMemoryFacts(fs.readFileSync(memPath, "utf8"));
+          if (facts.length === 0) {
+            ctx.ui.notify(
+              tr(
+                `${activeBot.config.name} has no memory entries to clear.`,
+                `${activeBot.config.name} 当前没有可清空的记忆条目。`
+              ),
+              "info"
+            );
+            return;
+          }
+          if (!ctx.hasUI) {
+            ctx.ui.notify(
+              tr(
+                "Clearing all memory requires interactive confirmation.",
+                "清空全部记忆需要交互式二次确认。"
+              ),
+              "warning"
+            );
+            return;
+          }
+          const confirmed = await ctx.ui.confirm(
+            tr(
+              `Clear ALL memory of "${activeBot.config.name}"?`,
+              `确认清空「${activeBot.config.name}」的全部记忆？`
+            ),
+            tr(
+              `This will permanently remove all ${facts.length} fact line(s) in ${memPath} (memory/<topic>.md files are kept).`,
+              `将永久清空 ${memPath} 中的全部 ${facts.length} 条记忆（memory/<topic>.md 主题文件不受影响）。`
+            )
+          );
+          if (!confirmed) {
+            ctx.ui.notify(tr("Cancelled memory cleanup.", "已取消清空记忆。"), "info");
+            return;
+          }
+          const res = clearAllMemoryFacts(activeBot.homeDir, activeBot.config.id);
+          lastSnapshot = null;
+          ctx.ui.notify(
+            tr(
+              `Cleared all ${res.removed.length} memory line(s) for ${activeBot.config.name}.`,
+              `已清空「${activeBot.config.name}」的全部 ${res.removed.length} 条记忆。`
+            ),
+            "info"
+          );
+          return;
+        }
+
         const res = forgetMemoryFact(activeBot.homeDir, activeBot.config.id, query);
         if (!res.ok) {
-          const extra = res.candidates?.length ? `\n候选：\n${res.candidates.join("\n")}` : "";
+          const extra = res.candidates?.length
+            ? `\n${tr("Matches:", "候选：")}\n${res.candidates.join("\n")}`
+            : "";
           ctx.ui.notify(`${res.error}${extra}`, "warning");
           return;
         }
-        ctx.ui.notify(`已忘却 ${res.removed.length} 条记忆：\n${res.removed.join("\n")}`, "info");
+        ctx.ui.notify(
+          tr(
+            `Forgot ${res.removed.length} memory line(s):\n${res.removed.join("\n")}`,
+            `已忘却 ${res.removed.length} 条记忆：\n${res.removed.join("\n")}`
+          ),
+          "info"
+        );
       };
 
       const handleItemsInteractive = async (includeClosed = false) => {
         const items = listItems({ includeClosed });
         if (items.length === 0) {
           ctx.ui.notify(
-            includeClosed ? "当前没有任何事项记录。" : "当前没有进行中的事项（可运行 /pi-bots items --all 查看历史）。",
+            includeClosed
+              ? tr("No items recorded yet.", "当前没有任何事项记录。")
+              : tr("No open items (run /pi-bots items --all to view history).", "当前没有进行中的事项（可运行 /pi-bots items --all 查看历史）。"),
             "info"
           );
           return;
         }
         if (!ctx.hasUI) return;
         const labels = items.map(formatItemSummaryLine);
-        const picked = await ctx.ui.select(`状态看板 Items（共 ${items.length} 条）`, labels);
+        const picked = await ctx.ui.select(
+          tr(`Items Board (${items.length})`, `状态看板 Items（共 ${items.length} 条）`),
+          labels
+        );
         if (!picked) return;
         const idx = labels.indexOf(picked);
         const target = idx >= 0 ? items[idx] : null;
         if (!target) return;
 
-        const actions = [
-          "查看详情与评论",
-          ...(target.status === "needs-you" ? ["回复该待确认问题（并恢复进行中）"] : []),
-          ...(target.status !== "done" && target.status !== "cancelled"
-            ? ["标记已完成（done）", "取消该事项（cancel）"]
+        const act = await pickAction(`#${target.number} · ${target.title}`, [
+          { id: "view" as const, label: tr("View details & comments", "查看详情与评论") },
+          ...(target.status === "needs-you"
+            ? [{ id: "reply" as const, label: tr("Reply to question (resume in-progress)", "回复该待确认问题（并恢复进行中）") }]
             : []),
-        ];
-        const act = await ctx.ui.select(`#${target.number} · ${target.title}`, actions);
+          ...(target.status !== "done" && target.status !== "cancelled"
+            ? [
+                { id: "done" as const, label: tr("Mark done", "标记已完成（done）") },
+                { id: "cancel" as const, label: tr("Cancel item", "取消该事项（cancel）") },
+              ]
+            : []),
+        ]);
         if (!act) return;
-        if (act.startsWith("查看")) {
+        if (act === "view") {
           ctx.ui.notify(formatItemDetail(target), "info");
-        } else if (act.startsWith("回复")) {
+        } else if (act === "reply") {
           let answer: string | undefined;
+          const customLabel = tr("Custom reply...", "自定义输入回复...");
           if (target.question?.options?.length) {
-            const opts = [...target.question.options, "自定义输入回复..."];
+            const opts = [...target.question.options, customLabel];
             const choice = await ctx.ui.select(target.question.ask, opts);
             if (!choice) return;
-            if (choice === "自定义输入回复...") {
-              answer = await ctx.ui.input("输入你的决定/回复");
+            if (choice === customLabel) {
+              answer = await ctx.ui.input(tr("Enter your decision/reply", "输入你的决定/回复"));
             } else {
               answer = choice;
             }
           } else {
-            answer = await ctx.ui.input(target.question?.ask || "输入你的回复");
+            answer = await ctx.ui.input(target.question?.ask || tr("Enter your reply", "输入你的回复"));
           }
           if (!answer?.trim()) return;
           const updated = commentItem(target.number, {
             author: "Owner",
-            text: `Owner 回复：${answer.trim()}`,
+            text: `Owner: ${answer.trim()}`,
             reopenFromNeedsYou: true,
           });
           updateFooterStatus(ctx);
-          ctx.ui.notify(`已记录你的决定，事项 #${updated.number} 已恢复为 in-progress`, "info");
-        } else if (act.startsWith("标记已完成")) {
+          ctx.ui.notify(
+            tr(
+              `Saved your decision; item #${updated.number} is back to in-progress.`,
+              `已记录你的决定，事项 #${updated.number} 已恢复为 in-progress`
+            ),
+            "info"
+          );
+        } else if (act === "done") {
           doneItem(target.number, { author: "Owner" });
           updateFooterStatus(ctx);
-          ctx.ui.notify(`事项 #${target.number} 已标记完成`, "info");
-        } else if (act.startsWith("取消")) {
-          const reason = await ctx.ui.input("输入取消原因");
+          ctx.ui.notify(
+            tr(`Item #${target.number} marked done.`, `事项 #${target.number} 已标记完成`),
+            "info"
+          );
+        } else if (act === "cancel") {
+          const reason = await ctx.ui.input(tr("Cancellation reason", "输入取消原因"));
           if (!reason?.trim()) return;
           cancelItem(target.number, { author: "Owner", reason: reason.trim() });
           updateFooterStatus(ctx);
-          ctx.ui.notify(`事项 #${target.number} 已取消`, "info");
+          ctx.ui.notify(
+            tr(`Item #${target.number} cancelled.`, `事项 #${target.number} 已取消`),
+            "info"
+          );
         }
       };
 
       const handleMailInteractive = async () => {
         const mails = listBotMails({ limit: 25 });
         if (mails.length === 0) {
-          ctx.ui.notify("当前暂无 Bot 传话记录。", "info");
+          ctx.ui.notify(tr("No bot mail records yet.", "当前暂无 Bot 传话记录。"), "info");
           return;
         }
         if (!ctx.hasUI) return;
         const labels = mails.map(formatMailRow);
-        const picked = await ctx.ui.select(`Bot 传话记录（最近 ${mails.length} 条）`, labels);
+        const picked = await ctx.ui.select(
+          tr(`Bot Mail (latest ${mails.length})`, `Bot 传话记录（最近 ${mails.length} 条）`),
+          labels
+        );
         if (!picked) return;
         const idx = labels.indexOf(picked);
         const target = idx >= 0 ? mails[idx] : null;
         if (!target) return;
 
         if (target.status === "running") {
-          const act = await ctx.ui.select(formatMailRow(target), ["查看详情", "取消此传话"]);
-          if (act === "取消此传话") {
+          const act = await pickAction(formatMailRow(target), [
+            { id: "view" as const, label: tr("View details", "查看详情") },
+            { id: "stop" as const, label: tr("Cancel this mail", "取消此传话") },
+          ]);
+          if (act === "stop") {
             const res = stopBotMail(target.id);
             updateFooterStatus(ctx);
             ctx.ui.notify(res.message, res.ok ? "info" : "warning");
@@ -1895,9 +2147,9 @@ export default function piBotsExtension(pi: ExtensionAPI): void {
         ctx.ui.notify(
           [
             formatMailRow(target),
-            `内容：\n${target.body}`,
-            target.reply ? `回复：\n${target.reply}` : null,
-            target.error ? `错误：${target.error}` : null,
+            `${tr("Body:", "内容：")}\n${target.body}`,
+            target.reply ? `${tr("Reply:", "回复：")}\n${target.reply}` : null,
+            target.error ? `${tr("Error:", "错误：")}${target.error}` : null,
           ]
             .filter(Boolean)
             .join("\n\n"),
@@ -1913,8 +2165,8 @@ export default function piBotsExtension(pi: ExtensionAPI): void {
             formatWorkerRow(r),
             `Worktree: ${r.worktreePath}`,
             info.gitStatus ? `Git: ${info.gitStatus}` : null,
-            r.lastSummary ? `最新摘要：\n${r.lastSummary}` : null,
-            info.transcriptTail ? `日志尾部：\n${info.transcriptTail}` : null,
+            r.lastSummary ? `${tr("Summary:", "最新摘要：")}\n${r.lastSummary}` : null,
+            info.transcriptTail ? `${tr("Recent logs:", "日志尾部：")}\n${info.transcriptTail}` : null,
           ]
             .filter(Boolean)
             .join("\n"),
@@ -1925,36 +2177,47 @@ export default function piBotsExtension(pi: ExtensionAPI): void {
       const handleWorkersInteractive = async () => {
         const workers = listWorkers({ botId: activeBot?.config.id });
         if (workers.length === 0) {
-          ctx.ui.notify("当前没有活跃或未清理的 Worker。你可以直接让 Bot 派工修改某个项目。", "info");
+          ctx.ui.notify(
+            tr(
+              "No active or uncleaned workers. Ask a bot to dispatch a worker for a project task.",
+              "当前没有活跃或未清理的 Worker。你可以直接让 Bot 派工修改某个项目。"
+            ),
+            "info"
+          );
           return;
         }
         if (!ctx.hasUI) return;
         const labels = workers.map((w) => formatWorkerRow(w));
-        const picked = await ctx.ui.select(`Pi Workers（共 ${workers.length} 个）`, labels);
+        const picked = await ctx.ui.select(
+          tr(`Pi Workers (${workers.length})`, `Pi Workers（共 ${workers.length} 个）`),
+          labels
+        );
         if (!picked) return;
         const idx = labels.indexOf(picked);
         const target = idx >= 0 ? workers[idx] : null;
         if (!target) return;
 
-        const actions = [
-          "查看详情与最近日志",
+        const act = await pickAction(`${target.id} · ${target.taskTitle}`, [
+          { id: "log" as const, label: tr("View details & recent logs", "查看详情与最近日志") },
           ...(target.status === "running"
-            ? ["停止此 Worker"]
-            : ["清理此 Worker 的临时 Worktree", "强制清理 Worktree 与分支（force）"]),
-        ];
-        const act = await ctx.ui.select(`${target.id} · ${target.taskTitle}`, actions);
+            ? [{ id: "stop" as const, label: tr("Stop this worker", "停止此 Worker") }]
+            : [
+                { id: "clean" as const, label: tr("Clean up temporary worktree", "清理此 Worker 的临时 Worktree") },
+                { id: "force-clean" as const, label: tr("Force clean worktree & branch", "强制清理 Worktree 与分支（force）") },
+              ]),
+        ]);
         if (!act) return;
-        if (act.startsWith("查看")) {
+        if (act === "log") {
           showWorkerLog(target.id);
-        } else if (act.startsWith("停止")) {
+        } else if (act === "stop") {
           const res = stopWorker(target.id);
           updateFooterStatus(ctx);
           ctx.ui.notify(res.message, res.ok ? "info" : "warning");
-        } else if (act.startsWith("强制清理")) {
+        } else if (act === "force-clean") {
           const res = cleanupWorker(target.id, { force: true, deleteBranch: true });
           updateFooterStatus(ctx);
           ctx.ui.notify(res.message, res.ok ? "info" : "warning");
-        } else if (act.startsWith("清理")) {
+        } else if (act === "clean") {
           const res = cleanupWorker(target.id, { force: false, deleteBranch: true });
           updateFooterStatus(ctx);
           ctx.ui.notify(res.message, res.ok ? "info" : "warning");
@@ -1967,65 +2230,66 @@ export default function piBotsExtension(pi: ExtensionAPI): void {
             showList();
             return;
           }
-          const currentLabel = activeBot ? `当前：${activeBot.config.name}` : "当前：未启用 Bot";
+          const currentLabel = activeBot
+            ? tr(`active: ${activeBot.config.name}`, `当前：${activeBot.config.name}`)
+            : tr("no active bot", "当前：未启用 Bot");
           const runningWorkers = countRunningWorkers(activeBot?.config.id);
           const runningMails = countRunningMails(activeBot?.config.id);
           const needsYou = countNeedsYouItems();
+          const locale = getUiLocale();
 
           const itemsLabel =
             needsYou > 0
-              ? `状态看板 Items（🙋 ${needsYou} 条待你确认）`
-              : "状态看板 Items（查看 / 确认 / 关闭）";
+              ? tr(`Items Board (🙋 ${needsYou} needs-you)`, `状态看板 Items（🙋 ${needsYou} 条待你确认）`)
+              : tr("Items Board (view / reply / close)", "状态看板 Items（查看 / 确认 / 关闭）");
           const mailLabel =
             runningMails > 0
-              ? `Bot 传话记录 Mail（${runningMails} 条进行中）`
-              : "Bot 传话记录 Mail（提问与交接）";
+              ? tr(`Bot Mail (${runningMails} running)`, `Bot 传话记录 Mail（${runningMails} 条进行中）`)
+              : tr("Bot Mail (questions & handoffs)", "Bot 传话记录 Mail（提问与交接）");
           const workerLabel =
             runningWorkers > 0
-              ? `管理 Workers（${runningWorkers} 个运行中 · 查看 / 清理）`
-              : "管理 Workers（查看状态 / 日志 / 清理 Worktree）";
+              ? tr(`Workers (${runningWorkers} running · inspect / clean)`, `管理 Workers（${runningWorkers} 个运行中 · 查看 / 清理）`)
+              : tr("Workers (status / logs / worktree cleanup)", "管理 Workers（查看状态 / 日志 / 清理 Worktree）");
 
-          const actions = [
-            "新建 Bot（在 ~/.pi/bots 下创建 Orca 同款结构）",
-            "切换 / 启用已有 Bot",
-            ...(activeBot ? ["配置模型与思考强度（Bot 自身 & Worker）"] : []),
-            itemsLabel,
-            mailLabel,
-            workerLabel,
-            "查看当前 Bot 状态",
-            "查看当前 Bot 记忆（MEMORY.md）",
-            "忘却一条记忆（forget）",
-            "列出全部 Bot 花名册",
-            "删除 Bot（彻底清理目录、看板、传话与临时 Worktree）",
-            ...(activeBot ? ["退出当前 Bot 模式"] : []),
-          ];
-          const choice = await ctx.ui.select(`Pi Bots · ${currentLabel}`, actions);
+          const choice = await pickAction(`Pi Bots · ${currentLabel}`, [
+            { id: "create" as const, label: tr("Create bot (new bot home under ~/.pi/bots)", "新建 Bot（在 ~/.pi/bots 下创建独立 Bot 目录）") },
+            { id: "use" as const, label: tr("Switch / activate bot", "切换 / 启用已有 Bot") },
+            ...(activeBot
+              ? [{ id: "config" as const, label: tr("Configure model & thinking (Bot & Worker)", "配置模型与思考强度（Bot 自身 & Worker）") }]
+              : []),
+            { id: "items" as const, label: itemsLabel },
+            { id: "mail" as const, label: mailLabel },
+            { id: "workers" as const, label: workerLabel },
+            { id: "status" as const, label: tr("Active bot status", "查看当前 Bot 状态") },
+            { id: "memory" as const, label: tr("Active bot memory (MEMORY.md)", "查看当前 Bot 记忆（MEMORY.md）") },
+            { id: "forget" as const, label: tr("Forget a memory line", "忘却一条记忆（forget）") },
+            { id: "list" as const, label: tr("List all bots (roster)", "列出全部 Bot 花名册") },
+            { id: "delete" as const, label: tr("Delete bot (full cleanup)", "删除 Bot（彻底清理目录、看板、传话与临时 Worktree）") },
+            {
+              id: "lang" as const,
+              label:
+                locale === "zh"
+                  ? "切换语言 / Language（当前：简体中文）"
+                  : "Language / 切换语言 (current: English)",
+            },
+            ...(activeBot ? [{ id: "off" as const, label: tr("Exit bot mode", "退出当前 Bot 模式") }] : []),
+          ]);
           if (!choice) return;
-          if (choice.startsWith("新建")) {
-            await handleCreateInteractive();
-          } else if (choice.startsWith("切换")) {
-            await handleUseInteractive();
-          } else if (choice.startsWith("配置模型与思考强度")) {
-            await handleConfigInteractive();
-          } else if (choice.startsWith("状态看板")) {
-            await handleItemsInteractive(false);
-          } else if (choice.startsWith("Bot 传话")) {
-            await handleMailInteractive();
-          } else if (choice.startsWith("管理 Workers")) {
-            await handleWorkersInteractive();
-          } else if (choice.startsWith("查看当前 Bot 状态")) {
-            showStatus();
-          } else if (choice.startsWith("查看当前 Bot 记忆")) {
-            showMemory();
-          } else if (choice.startsWith("忘却")) {
-            await handleForget();
-          } else if (choice.startsWith("列出全部")) {
-            showList();
-          } else if (choice.startsWith("删除 Bot")) {
-            await handleDeleteInteractive();
-          } else if (choice.startsWith("退出")) {
+          if (choice === "create") await handleCreateInteractive();
+          else if (choice === "use") await handleUseInteractive();
+          else if (choice === "config") await handleConfigInteractive();
+          else if (choice === "items") await handleItemsInteractive(false);
+          else if (choice === "mail") await handleMailInteractive();
+          else if (choice === "workers") await handleWorkersInteractive();
+          else if (choice === "status") showStatus();
+          else if (choice === "memory") showMemory();
+          else if (choice === "forget") await handleForget();
+          else if (choice === "list") showList();
+          else if (choice === "delete") await handleDeleteInteractive();
+          else if (choice === "lang") await handleLangInteractive();
+          else if (choice === "off") {
             await activateBot(null, ctx, true);
-            ctx.ui.notify("已退出 Bot 模式", "info");
+            ctx.ui.notify(tr("Exited bot mode.", "已退出 Bot 模式"), "info");
           }
           return;
         }
@@ -2039,6 +2303,9 @@ export default function piBotsExtension(pi: ExtensionAPI): void {
             return;
           case "config":
             await handleConfigInteractive(tokens[1], tokens.slice(2).join(" ") || undefined);
+            return;
+          case "lang":
+            await handleLangInteractive(tokens[1]);
             return;
           case "delete": {
             const force = tokens.includes("--force") || tokens.includes("-f");
@@ -2069,14 +2336,14 @@ export default function piBotsExtension(pi: ExtensionAPI): void {
             return;
           case "worker-log":
             if (!tokens[1]) {
-              ctx.ui.notify("用法：/pi-bots worker-log <workerId>", "warning");
+              ctx.ui.notify(tr("Usage: /pi-bots worker-log <workerId>", "用法：/pi-bots worker-log <workerId>"), "warning");
               return;
             }
             showWorkerLog(tokens[1]);
             return;
           case "worker-stop":
             if (!tokens[1]) {
-              ctx.ui.notify("用法：/pi-bots worker-stop <workerId>", "warning");
+              ctx.ui.notify(tr("Usage: /pi-bots worker-stop <workerId>", "用法：/pi-bots worker-stop <workerId>"), "warning");
               return;
             }
             {
@@ -2087,7 +2354,7 @@ export default function piBotsExtension(pi: ExtensionAPI): void {
             return;
           case "worker-clean":
             if (!tokens[1]) {
-              ctx.ui.notify("用法：/pi-bots worker-clean <workerId> [--force]", "warning");
+              ctx.ui.notify(tr("Usage: /pi-bots worker-clean <workerId> [--force]", "用法：/pi-bots worker-clean <workerId> [--force]"), "warning");
               return;
             }
             {
@@ -2099,25 +2366,42 @@ export default function piBotsExtension(pi: ExtensionAPI): void {
             return;
           case "off":
             await activateBot(null, ctx, true);
-            if (ctx.hasUI) ctx.ui.notify("已退出当前 Bot 模式", "info");
+            if (ctx.hasUI) ctx.ui.notify(tr("Exited bot mode.", "已退出当前 Bot 模式"), "info");
             return;
           case "help":
           default:
             if (ctx.hasUI) {
               ctx.ui.notify(
-                [
-                  "用法：/pi-bots [子命令]",
-                  "  /pi-bots                       打开交互菜单",
-                  "  /pi-bots create <名> [简介]     在 ~/.pi/bots 下新建 Bot",
-                  "  /pi-bots use <名>              在当前会话启用 Bot",
-                  "  /pi-bots config [key] [val]    配置 Bot/Worker 专属模型与思考强度",
-                  "  /pi-bots delete <名> [--force] 彻底删除 Bot 及关联数据",
-                  "  /pi-bots items [--all]         查看 / 确认 / 关闭状态看板",
-                  "  /pi-bots mail                  查看 Bot 间提问与交接记录",
-                  "  /pi-bots workers               查看 / 停止 / 清理 Workers",
-                  "  /pi-bots worker-log|stop|clean <id>",
-                  "  /pi-bots list / status / memory / forget <关键词> / off",
-                ].join("\n"),
+                tr(
+                  [
+                    "Usage: /pi-bots [subcommand]",
+                    "  /pi-bots                       Open interactive menu",
+                    "  /pi-bots create <name> [desc]  Create a bot under ~/.pi/bots",
+                    "  /pi-bots use <name>            Activate a bot in this session",
+                    "  /pi-bots config [key] [val]    Configure bot/worker model & thinking",
+                    "  /pi-bots lang [en|zh]          Switch UI language (default: en)",
+                    "  /pi-bots delete <name> [--force] Permanently delete bot & state",
+                    "  /pi-bots items [--all]         View / reply / close Items board",
+                    "  /pi-bots mail                  View bot-to-bot questions & handoffs",
+                    "  /pi-bots workers               View / stop / clean worktree workers",
+                    "  /pi-bots worker-log|stop|clean <id>",
+                    "  /pi-bots list / status / memory / forget <words|--all> / off",
+                  ].join("\n"),
+                  [
+                    "用法：/pi-bots [子命令]",
+                    "  /pi-bots                       打开交互菜单",
+                    "  /pi-bots create <名> [简介]     在 ~/.pi/bots 下新建 Bot",
+                    "  /pi-bots use <名>              在当前会话启用 Bot",
+                    "  /pi-bots config [key] [val]    配置 Bot/Worker 专属模型与思考强度",
+                    "  /pi-bots lang [en|zh]          切换菜单语言（默认：英文 en）",
+                    "  /pi-bots delete <名> [--force] 彻底删除 Bot 及关联数据",
+                    "  /pi-bots items [--all]         查看 / 确认 / 关闭状态看板",
+                    "  /pi-bots mail                  查看 Bot 间提问与交接记录",
+                    "  /pi-bots workers               查看 / 停止 / 清理 Workers",
+                    "  /pi-bots worker-log|stop|clean <id>",
+                    "  /pi-bots list / status / memory / forget <关键词|--all> / off",
+                  ].join("\n")
+                ),
                 "info"
               );
             }
@@ -2125,7 +2409,7 @@ export default function piBotsExtension(pi: ExtensionAPI): void {
       } catch (err) {
         const message = err instanceof Error ? err.message : String(err);
         if (ctx.hasUI) {
-          ctx.ui.notify(`pi-bots 操作失败：${message}`, "error");
+          ctx.ui.notify(tr(`pi-bots error: ${message}`, `pi-bots 操作失败：${message}`), "error");
         }
       }
     },
