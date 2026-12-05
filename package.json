@@ -1,0 +1,45 @@
+{
+  "name": "@antu58/pi-bots",
+  "version": "0.1.0",
+  "description": "Orca-style multi-bot system for Pi coding agent: persistent bots (~/.pi/bots), protected memory, isolated Git worktree workers, items status board, and async bot-to-bot collaboration.",
+  "type": "module",
+  "keywords": [
+    "pi-package",
+    "pi-coding-agent",
+    "pi-extension",
+    "multi-agent",
+    "worktree",
+    "bots"
+  ],
+  "license": "MIT",
+  "author": "antu58",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/antu58/pi-bots.git"
+  },
+  "homepage": "https://github.com/antu58/pi-bots#readme",
+  "bugs": {
+    "url": "https://github.com/antu58/pi-bots/issues"
+  },
+  "files": [
+    "*.ts",
+    "README.md",
+    "CHANGELOG.md",
+    "LICENSE"
+  ],
+  "publishConfig": {
+    "access": "public"
+  },
+  "peerDependencies": {
+    "@earendil-works/pi-coding-agent": "*",
+    "typebox": "*"
+  },
+  "pi": {
+    "extensions": [
+      "./index.ts"
+    ]
+  },
+  "scripts": {
+    "test": "bun test tests/"
+  }
+}
